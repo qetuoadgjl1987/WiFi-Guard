@@ -7,6 +7,26 @@ using WiFiGuard.Windows;
 Console.OutputEncoding=new UTF8Encoding(false);
 try
 {
+    if (args is ["--help"] or ["-h"])
+    {
+        Console.WriteLine("""
+            WiFiGuard 0.2.0 简版
+
+            双击 wifi-guard.exe，允许管理员授权后开始运行。
+            每 60 秒检查互联网；联网失败就重启 Wi-Fi，然后等待下一轮。
+            按 Q 或 Ctrl+C 停止。
+
+            wifi-guard.exe --interval 120    改为每 120 秒检查
+            wifi-guard.exe --check           只检查一次，不重启、不申请授权
+            """);
+        return 0;
+    }
+    if (SimpleArguments.Handles(args))
+    {
+        var simple = SimpleArguments.Parse(args);
+        if (!OperatingSystem.IsWindows()) { Console.Error.WriteLine("仅支持 Windows 11 x64。"); return 1; }
+        return await SimpleConsoleHost.RunAsync(simple);
+    }
     var argsParsed=CliArguments.Parse(args);
     if (argsParsed.Command=="help")
     {
@@ -26,15 +46,15 @@ try
             """);
         return 0;
     }
-    if (argsParsed.Command=="version") { Console.WriteLine("0.1.0"); return 0; }
+    if (argsParsed.Command=="version") { Console.WriteLine("0.2.0"); return 0; }
     if (!OperatingSystem.IsWindows()) { Console.Error.WriteLine("仅支持 Windows 11 x64。"); return 1; }
     return await ConsoleHost.RunAsync(argsParsed);
 }
 catch (Exception e) when (e is ArgumentException or InvalidDataException or JsonException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
 {
-    Console.Error.WriteLine($"启动失败 ({e.GetType().Name})：{SafeError(e)}");
+    Console.Error.WriteLine($"运行失败 ({e.GetType().Name})：{SafeError(e)}");
     return 2;
 }
 
 static string SafeError(Exception e)=>e is ArgumentException or InvalidDataException ? e.Message :
-    "配置、设备查询或文件访问失败，请检查参数、配置文件与权限。未执行恢复。";
+    "设备查询或文件访问失败，程序已停止。请检查无线网卡和运行权限。";
