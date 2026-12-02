@@ -1,4 +1,4 @@
-# Read-only M0 baseline. Does not scan, request elevation, or change networking.
+﻿# Read-only M0 baseline. Does not scan, request elevation, or change networking.
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'

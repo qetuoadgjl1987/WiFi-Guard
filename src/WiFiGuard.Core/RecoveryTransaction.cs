@@ -7,6 +7,8 @@ public sealed record RecoveryLedger
     public int Version { get; init; } = 1;
     public required AdapterIdentity Target { get; init; }
     public required DateTimeOffset SavedUtc { get; init; }
+    public Guid BootId { get; init; }
+    public long SavedTick { get; init; }
     public required List<RecoveryAttempt> Attempts { get; init; }
     public PendingTransaction? Pending { get; init; }
 }
@@ -47,6 +49,7 @@ public sealed class RecoveryCoordinator(GuardOptions options, IClock clock, Reco
             var before = await source.CollectAsync(false, false, cancellationToken);
             if (stopRequested()) return Cancel("执行前已暂停/退出。");
             if (!SameTarget(before.Target, options.Identity)) return Cancel("执行前目标身份发生变化。");
+            if (before.Generation!=trigger.Generation) { policy.ResetEvidence(); return Cancel("执行前接口代次变化，需要新的有效采样。"); }
             if (!manual && before.Link == Link.Connected && before.ValidIp) return Cancel("执行前无线已自行恢复。");
             decision = policy.CanRecover(before, assessment, manual);
             if (!decision.Allowed) return Cancel(decision.Reason);
@@ -58,6 +61,8 @@ public sealed class RecoveryCoordinator(GuardOptions options, IClock clock, Reco
             store.Write(ledger); // must be durable BEFORE issuing any modifying command
             policy.BeginAttempt(); begun = true;
             journal("recovery-start", new { id, manual, target = options.AdapterGuid, decision.Reason });
+            if (stopRequested() || cancellationToken.IsCancellationRequested)
+                return Finish(ledger,false,false,false,"执行前已暂停/退出，未重启网卡；已持久化的尝试仍计入额度。");
             // Exit/pause never aborts a command midway. The executor has its own finite deadline.
             var result = await executor.RestartAsync(options.Identity,id,CancellationToken.None);
             source.Invalidate();
@@ -65,7 +70,7 @@ public sealed class RecoveryCoordinator(GuardOptions options, IClock clock, Reco
             bool same = SameTarget(after.Target, options.Identity) && after.IdentityMatches && after.IdentityUnique && after.DevicePresent;
             if (!same || result.TimedOut || result.StateUnknown)
                 return Finish(ledger, false,false,true,$"命令结果不确定 ({result.Code})。请在设备管理器检查并手动启用目标网卡；不会重复操作。");
-            if (!after.Enabled && result.OwnedDisabled && !stopRequested())
+            if (!after.Enabled && result.OwnedDisabled && after.Radio!=Radio.Off && !stopRequested())
             {
                 // Only an executor that can attest ownership may request this one-time cleanup.
                 journal("recovery-cleanup", new { id, target = options.AdapterGuid });
@@ -88,7 +93,7 @@ public sealed class RecoveryCoordinator(GuardOptions options, IClock clock, Reco
                 if (!SameTarget(s.Target,options.Identity) || !s.IdentityMatches || !s.DevicePresent)
                     return Finish(ledger,false,false,true,"验证中设备身份改变，请检查设备管理器。");
                 bool connected = s.Fresh && !s.QueryFailed && !s.QueryDenied && s.Enabled && s.Radio == Radio.On &&
-                    s.Link == Link.Connected && s.ValidIp;
+                    s.Link == Link.Connected && s.IpKnown && s.ValidIp;
                 if (connected)
                 {
                     connectedAt ??= clock.Tick;

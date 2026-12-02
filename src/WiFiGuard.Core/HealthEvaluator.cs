@@ -13,9 +13,10 @@ public static class HealthEvaluator
         if (!s.Fresh || s.Radio != Radio.On || s.QueryFailed || s.Link == Link.Unknown)
             return new(Health.Unknown, "数据不完整、过期或无线状态不确定。");
         if (s.UserDisconnected) return new(Health.ConnectionIssue, "已识别的用户断开，本轮不恢复。");
-        if (s.Link == Link.Connecting) return new(Health.Connecting, "正在关联/认证，等待连接宽限期。");
+        if (s.Link == Link.Connecting && !s.ConnectionGraceExpired) return new(Health.Connecting, "正在关联/认证，等待连接宽限期。");
         if (s.Link == Link.Connected)
         {
+            if (!s.IpKnown) return new(Health.ConnectedUnverified, "无线已连接，IP 配置查询未完成。");
             if (!s.ValidIp || !s.DefaultRoute) return new(Health.ConnectionIssue, "已关联，但 IP 或默认路由不完整。");
             if (s.Probes.Any(p => p.Status == Reachability.Reachable)) return new(Health.Healthy, "无线已连接，指定 HTTPS 目标可达。");
             if (s.Probes.Count == 0 || s.Probes.Any(p => p.Status is Reachability.Uncertain or Reachability.NotTested))
@@ -35,6 +36,7 @@ public static class HealthEvaluator
             if (scan.Status == ScanStatus.SuccessEmpty) return new(Health.NoVisibleNetworks, "扫描成功，但没有可用网络；空列表不触发自动恢复。");
             if (scan.Status == ScanStatus.SuccessWithNetworks) return new(Health.ConnectionIssue, "能发现网络，但尚未连接。");
         }
-        return new(Health.Unknown, "未连接，尚无有效且可归因于设备的故障证据。");
+        return s.ConnectionGraceExpired ? new(Health.ConnectionIssue,"连接宽限期结束，尚未成功关联；检查认证和连接配置。") :
+            new(Health.Unknown, "未连接，尚无有效且可归因于设备的故障证据。");
     }
 }

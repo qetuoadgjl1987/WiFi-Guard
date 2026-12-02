@@ -60,8 +60,8 @@ public sealed class RecoveryPolicy(GuardOptions options, IClock clock)
         lastTick = clock.Tick; lastUtc = clock.Utc;
         if (generation.HasValue && generation != s.Generation) ResetEvidence();
         generation = s.Generation;
-        if (s.Fresh && s.IdentityMatches && s.IdentityUnique && s.Enabled && s.Radio == Radio.On &&
-            !s.QueryDenied && !s.QueryFailed && s.Link == Link.Connected && s.ValidIp) seenConnected = true;
+        if (s.Fresh && s.IdentityMatches && s.IdentityUnique && s.Enabled && s.ServiceRunning && s.Radio == Radio.On &&
+            !s.QueryDenied && !s.QueryFailed && s.Link == Link.Connected && s.IpKnown && s.ValidIp) seenConnected = true;
         if (s.Link == Link.Connecting) connectingSince ??= clock.Tick;
         else connectingSince = null;
         if (Phase is RecoveryPhase.Restarting or RecoveryPhase.Verifying || Mode == RunMode.Paused ||
@@ -73,11 +73,12 @@ public sealed class RecoveryPolicy(GuardOptions options, IClock clock)
         if (lastSample.HasValue && s.Tick - lastSample > (options.PollIntervalSeconds + options.ScanTimeoutSeconds + 10) * 1000L)
             ResetEvidence();
         faultSince ??= s.Tick;
-        failures++;
+        failures=Math.Min(options.FailureThreshold,failures+1);
         lastSample = s.Tick; lastEvidence = assessment.Evidence;
     }
     public Decision CanRecover(Snapshot s, Assessment assessment, bool manual = false)
     {
+        if (Phase==RecoveryPhase.Cooldown && clock.Tick>=cooldownUntil) Phase=RecoveryPhase.Idle;
         string? reason = null;
         if (Mode == RunMode.Paused) reason = "已暂停";
         else if (!manual && Mode != RunMode.AutoRecover) reason = "观察模式";

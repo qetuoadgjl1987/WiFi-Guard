@@ -10,8 +10,9 @@ public class RecoveryTests
     {
         public RecoveryLedger Data=new() { Target=Options.Identity, SavedUtc=c.Utc, Attempts=[] };
         public bool FailWrites;
+        public Action? AfterWrite;
         public RecoveryLedger Read()=>Data;
-        public void Write(RecoveryLedger ledger) { if (FailWrites) throw new IOException(); Data=ledger; }
+        public void Write(RecoveryLedger ledger) { if (FailWrites) throw new IOException(); Data=ledger; AfterWrite?.Invoke(); }
     }
     private sealed class Source(FakeClock c) : ISnapshotSource
     {
@@ -23,11 +24,14 @@ public class RecoveryTests
     private sealed class Executor(Store store) : IRecoveryExecutor
     {
         public int Restarts,Enables;
+        public Func<Task>? DuringRestart;
         public CommandResult Result=new(true,false,false,false,"OK");
-        public Task<CommandResult> RestartAsync(AdapterIdentity target,Guid transaction,CancellationToken ct)
+        public async Task<CommandResult> RestartAsync(AdapterIdentity target,Guid transaction,CancellationToken ct)
         {
             Assert.Equal(Options.Identity,target); Assert.Equal(transaction,store.Data.Pending!.Id);
-            Assert.Single(store.Data.Attempts); Restarts++; return Task.FromResult(Result);
+            Assert.Single(store.Data.Attempts); Restarts++;
+            if (DuringRestart is not null) await DuringRestart();
+            return Result;
         }
         public Task<CommandResult> EnableCleanupAsync(AdapterIdentity target,Guid transaction,CancellationToken ct)
         { Enables++; return Task.FromResult(new CommandResult(true,false,false,false,"OK")); }
@@ -95,5 +99,60 @@ public class RecoveryTests
         var co=new RecoveryCoordinator(Options,c,p,new Source(c),store,ex,(_,_)=>{});
         var r=await co.RecoverAsync(Fault(c),HealthEvaluator.Evaluate(Fault(c),Options),true,()=>false,default);
         Assert.True(r.Locked); Assert.False(r.Attempted); Assert.Equal(0,ex.Restarts);
+    }
+    [Fact] public async Task R07_AutoCancelsIfTheNetworkRecoversDuringFinalRecheck()
+    {
+        var c=new FakeClock(); var p=Policy(c);
+        Feed(p,c); c.Advance(15); Feed(p,c); c.Advance(15); Feed(p,c); c.Advance(15);
+        var trigger=Fault(c); Assert.True(Feed(p,c,trigger).Allowed);
+        var store=new Store(c); var ex=new Executor(store);
+        var co=new RecoveryCoordinator(Options,c,p,new Source(c),store,ex,(_,_)=>{});
+        var r=await co.RecoverAsync(trigger,HealthEvaluator.Evaluate(trigger,Options),false,()=>false,default);
+        Assert.False(r.Attempted); Assert.Equal(0,ex.Restarts); Assert.Empty(store.Data.Attempts);
+    }
+    [Fact] public async Task R07_PauseDuringFinalRecheckPreventsTheCommand()
+    {
+        var c=new FakeClock(); var p=Policy(c); var store=new Store(c); var ex=new Executor(store); bool paused=false;
+        var source=new Source(c) { Next=_=> { paused=true; return Fault(c); } };
+        var co=new RecoveryCoordinator(Options,c,p,source,store,ex,(_,_)=>{});
+        var r=await co.RecoverAsync(Fault(c),HealthEvaluator.Evaluate(Fault(c),Options),true,()=>paused,default);
+        Assert.False(r.Attempted); Assert.Equal(0,ex.Restarts);
+    }
+    [Fact] public async Task R08_ConcurrentRecoveryRequestNeverOverlapsTheFirstCommand()
+    {
+        var c=new FakeClock(); var p=Policy(c); var store=new Store(c);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ex=new Executor(store) { DuringRestart=()=>release.Task };
+        var co=new RecoveryCoordinator(Options,c,p,new Source(c),store,ex,(_,_)=>{});
+        var first=co.RecoverAsync(Fault(c),HealthEvaluator.Evaluate(Fault(c),Options),true,()=>false,default);
+        Assert.Equal(1,ex.Restarts);
+        var second=await co.RecoverAsync(Fault(c),HealthEvaluator.Evaluate(Fault(c),Options),true,()=>false,default);
+        Assert.False(second.Attempted); release.SetResult(); await first; Assert.Equal(1,ex.Restarts);
+    }
+    [Fact] public async Task R14_PauseDuringRestartNeverPerformsCleanupAgainstUserIntent()
+    {
+        var c=new FakeClock(); var p=Policy(c); var store=new Store(c); bool paused=false;
+        var ex=new Executor(store) { Result=new(true,false,false,true,"disabled"),DuringRestart=()=> { paused=true; return Task.CompletedTask; } };
+        var source=new Source(c) { Next=i=>i==0 ? Fault(c) : Fault(c) with {Enabled=false} };
+        var co=new RecoveryCoordinator(Options,c,p,source,store,ex,(_,_)=>{});
+        var r=await co.RecoverAsync(Fault(c),HealthEvaluator.Evaluate(Fault(c),Options),true,()=>paused,default);
+        Assert.True(r.Locked); Assert.Equal(0,ex.Enables); Assert.NotNull(store.Data.Pending);
+    }
+    [Fact] public async Task I03_GenerationChangeDuringFinalRecheckCancelsTheRequest()
+    {
+        var c=new FakeClock(); var p=Policy(c); var store=new Store(c); var ex=new Executor(store);
+        var source=new Source(c) {Next=_=>Fault(c) with {Generation=1}};
+        var r=await new RecoveryCoordinator(Options,c,p,source,store,ex,(_,_)=>{})
+            .RecoverAsync(Fault(c),HealthEvaluator.Evaluate(Fault(c),Options),true,()=>false,default);
+        Assert.False(r.Attempted); Assert.Equal(0,ex.Restarts); Assert.Empty(store.Data.Attempts);
+    }
+    [Fact] public async Task R07_PauseArrivingDuringDurableWriteStillPreventsTheCommand()
+    {
+        var c=new FakeClock(); var p=Policy(c); bool paused=false;
+        var store=new Store(c) {AfterWrite=()=>paused=true}; var ex=new Executor(store);
+        var r=await new RecoveryCoordinator(Options,c,p,new Source(c),store,ex,(_,_)=>{})
+            .RecoverAsync(Fault(c),HealthEvaluator.Evaluate(Fault(c),Options),true,()=>paused,default);
+        Assert.Equal(0,ex.Restarts); Assert.Null(store.Data.Pending); Assert.Single(store.Data.Attempts);
+        Assert.False(r.WirelessRestored);
     }
 }

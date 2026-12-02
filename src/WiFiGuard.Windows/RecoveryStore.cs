@@ -1,6 +1,7 @@
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
+using System.Runtime.InteropServices;
 using WiFiGuard.Core;
 
 namespace WiFiGuard.Windows;
@@ -13,6 +14,7 @@ public sealed class RecoveryStore : IRecoveryStore
     private readonly AdapterIdentity identity;
     private readonly IClock clock;
     private readonly bool secure;
+    private readonly Guid bootId=ReadBootId();
     public RecoveryStore(AdapterIdentity identity, IClock clock, string? testDirectory = null)
     {
         this.identity = identity; this.clock = clock; secure = testDirectory is null;
@@ -25,8 +27,8 @@ public sealed class RecoveryStore : IRecoveryStore
         if (secure && !Elevation.IsAdministrator) throw new UnauthorizedAccessException("恢复存储仅管理员可初始化。");
         if (!Directory.Exists(directory))
         {
-            Directory.CreateDirectory(directory);
-            if (secure) Restrict(new DirectoryInfo(directory));
+            if (secure) new DirectoryInfo(directory).Create(RestrictedSecurity());
+            else Directory.CreateDirectory(directory);
         }
         CheckDirectory();
         bool initialized = File.Exists(marker), exists = File.Exists(path);
@@ -37,7 +39,7 @@ public sealed class RecoveryStore : IRecoveryStore
         // If a crash occurs between ledger and marker, the next start fails closed.
         using (var stream = new FileStream(marker,FileMode.CreateNew,FileAccess.Write,FileShare.None,4096,FileOptions.WriteThrough))
         { stream.Write("WiFiGuard-v1"u8); stream.Flush(true); }
-        return first;
+        return Read();
     }
     public RecoveryLedger Read()
     {
@@ -51,9 +53,11 @@ public sealed class RecoveryStore : IRecoveryStore
     }
     private void Validate(RecoveryLedger data)
     {
-        if (data.Version != 1 || data.Target is null || !RecoveryCoordinator.SameTarget(data.Target,identity) || data.Attempts is null ||
+        if (data.Version != 1 || data.BootId==Guid.Empty || data.SavedTick<0 ||
+            (data.BootId==bootId && (clock.Tick<data.SavedTick || Math.Abs((clock.Utc-data.SavedUtc).TotalMilliseconds-(clock.Tick-data.SavedTick))>5000)) ||
+            data.Target is null || !RecoveryCoordinator.SameTarget(data.Target,identity) || data.Attempts is null ||
             data.SavedUtc > clock.Utc || data.SavedUtc < DateTimeOffset.UnixEpoch || data.Attempts.Count > 100 ||
-            data.Attempts.Any(a=>a.Id==Guid.Empty || a.Time>data.SavedUtc || a.Time<DateTimeOffset.UnixEpoch ||
+            data.Attempts.Any(a=>a is null || a.Id==Guid.Empty || a.Time>data.SavedUtc || a.Time<DateTimeOffset.UnixEpoch ||
                 a.Outcome is not ("Started" or "Unknown" or "Failed" or "WirelessRestored")) ||
             data.Attempts.Select(a=>a.Id).Distinct().Count()!=data.Attempts.Count ||
             (data.Pending is not null && (!data.Pending.WasEnabled || data.Pending.StartedUtc>data.SavedUtc ||
@@ -63,6 +67,7 @@ public sealed class RecoveryStore : IRecoveryStore
     }
     public void Write(RecoveryLedger ledger)
     {
+        ledger=ledger with { BootId=bootId,SavedTick=clock.Tick };
         CheckDirectory(); Validate(ledger); RejectLink(path);
         var temporary = Path.Combine(directory,Guid.NewGuid().ToString("N")+".tmp");
         try
@@ -94,7 +99,7 @@ public sealed class RecoveryStore : IRecoveryStore
         if ((File.Exists(path) || Directory.Exists(path)) && (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
             throw new UnauthorizedAccessException("恢复存储不能是链接或重解析点。");
     }
-    private static void Restrict(DirectoryInfo directory)
+    private static DirectorySecurity RestrictedSecurity()
     {
         var security = new DirectorySecurity(); security.SetAccessRuleProtection(true,false);
         var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null);
@@ -102,6 +107,15 @@ public sealed class RecoveryStore : IRecoveryStore
         foreach (var sid in new[] { admins,new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null) })
             security.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,
                 InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
-        directory.SetAccessControl(security);
+        return security;
     }
+    private static Guid ReadBootId()
+    {
+        // Stable across processes in the same boot, unlike a wall-clock-derived boot timestamp.
+        var status=NtQuerySystemInformation(90,out var boot,Marshal.SizeOf<BootEnvironment>(),out _);
+        if (status!=0 || boot.Identifier==Guid.Empty) throw new IOException("无法读取启动会话标识，停用自动恢复。");
+        return boot.Identifier;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct BootEnvironment { public Guid Identifier; public uint FirmwareType; public ulong BootFlags; }
+    [DllImport("ntdll.dll")] private static extern int NtQuerySystemInformation(int informationClass,out BootEnvironment information,int size,out int returned);
 }

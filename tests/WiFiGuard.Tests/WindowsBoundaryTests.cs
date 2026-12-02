@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Net;
 using WiFiGuard.Core;
 using WiFiGuard.Windows;
 using Xunit;
@@ -76,4 +77,24 @@ public class WindowsBoundaryTests
     [InlineData("WLAN \" & calc.exe", "\"WLAN \\\" & calc.exe\"")]
     [InlineData("C:\\path with space\\", "\"C:\\path with space\\\\\"")]
     public void R15_UacArgumentQuotingPreservesLiteralCharacters(string value,string expected) => Assert.Equal(expected,Elevation.QuoteArgument(value));
+
+    [Fact] public void I05_I06_LinkLocalIpv6GatewayAndKnownVirtualVpnsAreHandled()
+    {
+        Assert.True(ConnectivityProbe.ValidGateway(IPAddress.Parse("fe80::1%31")));
+        Assert.False(ConnectivityProbe.ValidGateway(IPAddress.IPv6Any));
+        Assert.True(ConnectivityProbe.KnownTunnel("WireGuard Tunnel"));
+        Assert.True(ConnectivityProbe.KnownTunnel("TAP-Windows Adapter V9"));
+        Assert.False(ConnectivityProbe.KnownTunnel("Intel(R) Wi-Fi 6E AX211 160MHz"));
+    }
+    [Fact] public void L05_ForwardTimeJumpCannotExpireQuotaByRestartingTheProcess()
+    {
+        string dir=Path.Combine(Path.GetTempPath(),"WiFiGuardTests",Guid.NewGuid().ToString("N"));
+        try
+        {
+            var c=new FakeClock(); var store=new RecoveryStore(Options.Identity,c,dir); store.InitializeOrRead();
+            c.Utc=c.Utc.AddHours(2);
+            Assert.Throws<InvalidDataException>(()=>new RecoveryStore(Options.Identity,c,dir).InitializeOrRead());
+        }
+        finally { if(Directory.Exists(dir)) Directory.Delete(dir,true); }
+    }
 }

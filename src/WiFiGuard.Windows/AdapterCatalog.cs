@@ -4,7 +4,8 @@ using WiFiGuard.Core;
 namespace WiFiGuard.Windows;
 
 public sealed record CatalogResult(IReadOnlyList<Adapter> Adapters, bool ServiceRunning, IReadOnlyList<DriverEvent> Events);
-public sealed class AdapterCatalog(PowerShellRunner runner)
+public interface IAdapterCatalog { Task<CatalogResult> ReadAsync(AdapterIdentity? target,CancellationToken cancellationToken); }
+public sealed class AdapterCatalog(PowerShellRunner runner) : IAdapterCatalog
 {
     // No names, paths, or configuration strings are interpolated into this script.
     internal const string ReadScript = """

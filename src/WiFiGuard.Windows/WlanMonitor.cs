@@ -6,6 +6,13 @@ namespace WiFiGuard.Windows;
 
 public sealed record WlanReading(Radio Radio, Link Link, uint Error, int Generation);
 public sealed record WlanNotice(Guid Interface, uint Code, long Tick, int Generation, uint Reason);
+public interface IWlanMonitor
+{
+    int Generation { get; }
+    WlanReading Read(Guid target);
+    void Invalidate();
+    Task<ScanSample> ScanAsync(Guid target,int timeoutSeconds,CancellationToken cancellationToken);
+}
 
 // Independently testable notification correlation. Native notifications do not carry an app request id.
 public sealed class ScanCorrelation(Guid target, int generation, long started)
@@ -19,12 +26,13 @@ public sealed class ScanCorrelation(Guid target, int generation, long started)
     }
 }
 
-public sealed class WlanMonitor : IDisposable
+public sealed class WlanMonitor : IWlanMonitor, IDisposable
 {
     private nint handle;
     private int generation;
     private readonly Native.NotificationCallback callback;
-    private readonly Channel<WlanNotice> notices = Channel.CreateBounded<WlanNotice>(new BoundedChannelOptions(256) { FullMode=BoundedChannelFullMode.DropOldest });
+    private readonly Channel<WlanNotice> notices = Channel.CreateBounded<WlanNotice>(new BoundedChannelOptions(256) { FullMode=BoundedChannelFullMode.Wait });
+    private int noticeOverflow;
     private long uncertainUntil;
     private bool disposed;
     public int Generation => Volatile.Read(ref generation);
@@ -49,11 +57,11 @@ public sealed class WlanMonitor : IDisposable
         if (data.Source!=8) return;
         uint reason = data.Code==8 && data.DataSize>=4 && data.Data!=0 ? unchecked((uint)Marshal.ReadInt32(data.Data)) : 0;
         // The callback only publishes data; all interpretation and work occurs on the coordinator loop.
-        notices.Writer.TryWrite(new(data.InterfaceGuid,data.Code,Environment.TickCount64,Generation,reason));
+        if (!notices.Writer.TryWrite(new(data.InterfaceGuid,data.Code,Environment.TickCount64,Generation,reason))) Interlocked.Exchange(ref noticeOverflow,1);
     }
     private bool Drain(Guid target)
     {
-        bool changed = false;
+        bool changed = Interlocked.Exchange(ref noticeOverflow,0)!=0;
         while (notices.Reader.TryRead(out var item))
         {
             if (item.Interface!=target) continue;
@@ -69,7 +77,11 @@ public sealed class WlanMonitor : IDisposable
         if (handle==0) Open();
         if (handle==0) return new(Radio.Unknown,Link.Unknown,1062,Generation);
         var code = Native.WlanEnumInterfaces(handle,0,out var list);
-        if (code!=0) return new(Radio.Unknown,Link.Unknown,code,Generation);
+        if (code!=0)
+        {
+            if (code is 6 or 1062) Invalidate();
+            return new(Radio.Unknown,Link.Unknown,code,Generation);
+        }
         Link link = Link.Unknown;
         bool found = false;
         try
@@ -88,7 +100,11 @@ public sealed class WlanMonitor : IDisposable
         finally { Native.WlanFreeMemory(list); }
         if (!found) return new(Radio.Unknown,Link.Unknown,1168,Generation);
         code = Native.WlanQueryInterface(handle,ref target,4,0,out var size,out var radio,out _);
-        if (code!=0) return new(Radio.Unknown,link,code,Generation);
+        if (code!=0)
+        {
+            if (code is 6 or 1062) Invalidate();
+            return new(Radio.Unknown,link,code,Generation);
+        }
         try
         {
             int count=Marshal.ReadInt32(radio);
@@ -116,7 +132,8 @@ public sealed class WlanMonitor : IDisposable
         if (handle==0) return Result(ScanStatus.Unavailable,1062);
         if (started<uncertainUntil) return Result(ScanStatus.Uncertain,correlated:false);
         // Prevent concurrent scans by other WiFiGuard observer instances (thread-independent semaphore).
-        using var scanLock = new Semaphore(1,1,@"Global\WiFiGuard.Scan."+target.ToString("N"));
+        using var scanLock = OpenScanLock(target);
+        if (scanLock is null) return Result(ScanStatus.Uncertain,correlated:false);
         bool acquired;
         try { acquired=scanLock.WaitOne(0); } catch (UnauthorizedAccessException) { return Result(ScanStatus.Uncertain,correlated:false); }
         if (!acquired) return Result(ScanStatus.Uncertain,correlated:false);
@@ -131,6 +148,8 @@ public sealed class WlanMonitor : IDisposable
             {
                 while (await notices.Reader.WaitToReadAsync(deadline.Token))
                 {
+                    if (Interlocked.Exchange(ref noticeOverflow,0)!=0)
+                    { Interlocked.Increment(ref generation); return Result(ScanStatus.Uncertain,correlated:false); }
                     while (notices.Reader.TryRead(out var n))
                     {
                         if (n.Interface==target && n.Code is 9 or 10 or 11 or 13 or 14 or 20 or 21)
@@ -157,6 +176,11 @@ public sealed class WlanMonitor : IDisposable
         finally { scanLock.Release(); }
     }
     public static bool IsDeviceError(uint error) => error is 21 or 31 or 1167;
+    private static Semaphore? OpenScanLock(Guid target)
+    {
+        try { return new Semaphore(1,1,@"Global\WiFiGuard.Scan."+target.ToString("N")); }
+        catch (UnauthorizedAccessException) { return null; }
+    }
     public void Dispose()
     {
         disposed=true;

@@ -34,6 +34,8 @@ public sealed record Snapshot
     public Radio Radio { get; init; } = Radio.Unknown;
     public Link Link { get; init; } = Link.Unknown;
     public bool ValidIp { get; init; }
+    public bool IpKnown { get; init; } = true;
+    public bool ConnectionGraceExpired { get; init; }
     public bool DefaultRoute { get; init; }
     public bool UserDisconnected { get; init; }
     public ScanSample? Scan { get; init; }

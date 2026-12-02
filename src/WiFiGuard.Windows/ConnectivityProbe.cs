@@ -9,7 +9,11 @@ using WiFiGuard.Core;
 namespace WiFiGuard.Windows;
 
 public sealed record IpSummary(bool ValidIp, bool DefaultRoute, IReadOnlyList<ProbeResult> Targets, ProbeResult Gateway);
-public sealed class ConnectivityProbe
+public interface IConnectivityProbe
+{
+    Task<IpSummary> ReadAsync(AdapterIdentity identity,string[] targets,bool probe,CancellationToken cancellationToken);
+}
+public sealed class ConnectivityProbe : IConnectivityProbe
 {
     public async Task<IpSummary> ReadAsync(AdapterIdentity identity, string[] targets, bool probe, CancellationToken cancellationToken)
     {
@@ -18,14 +22,20 @@ public sealed class ConnectivityProbe
         if (matches.Length!=1) return new(false,false,[],new(Reachability.Uncertain,"接口无法唯一定位"));
         var nic=matches[0]; var properties=nic.GetIPProperties();
         var sources=properties.UnicastAddresses.Select(a=>a.Address).Where(ValidAddress).ToArray();
-        var gateways=properties.GatewayAddresses.Select(g=>g.Address).Where(ValidAddress).ToArray();
+        var gateways=properties.GatewayAddresses.Select(g=>g.Address).Where(ValidGateway).ToArray();
         bool valid=sources.Length>0, route=gateways.Length>0;
         if (!probe || !valid || !route) return new(valid,route,[],new(Reachability.NotTested,"尚未探测"));
-        if (interfaces.Any(n=>n.OperationalStatus==OperationalStatus.Up && n.NetworkInterfaceType is NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp))
+        if (interfaces.Any(n=>n.OperationalStatus==OperationalStatus.Up &&
+            (n.NetworkInterfaceType is NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp || KnownTunnel(n.Description))))
             return new(valid,route,[new(Reachability.Uncertain,"VPN/隧道存在，通信归属不确定")],new(Reachability.NotTested,"未探测"));
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
-        int v4=properties.GetIPv4Properties()?.Index ?? 0, v6=properties.GetIPv6Properties()?.Index ?? 0;
+        int v4=0,v6=0;
+        // A disabled address family throws ERROR_NOT_SUPPORTED; it must not discard the other family.
+        if (nic.Supports(NetworkInterfaceComponent.IPv4))
+            try { v4=properties.GetIPv4Properties()?.Index ?? 0; } catch (NetworkInformationException) { }
+        if (nic.Supports(NetworkInterfaceComponent.IPv6))
+            try { v6=properties.GetIPv6Properties()?.Index ?? 0; } catch (NetworkInformationException) { }
         var probes=targets.Select(t=>ProbeHttps(new Uri(t),sources,v4,v6,deadline.Token)).ToArray();
         var gateway=ProbeGateway(sources,gateways,cancellationToken);
         var results=await Task.WhenAll(probes);
@@ -34,12 +44,14 @@ public sealed class ConnectivityProbe
     internal static bool ValidAddress(IPAddress address) => !IPAddress.IsLoopback(address) &&
         !address.Equals(IPAddress.Any) && !address.Equals(IPAddress.IPv6Any) && !address.IsIPv6LinkLocal &&
         !(address.AddressFamily==AddressFamily.InterNetwork && address.GetAddressBytes() is [169,254,_,_]);
-    private static async Task<ProbeResult> ProbeHttps(Uri target, IPAddress[] sources, int v4, int v6, CancellationToken cancellationToken)
+    public static bool ValidGateway(IPAddress address)=>!IPAddress.IsLoopback(address) && !address.Equals(IPAddress.Any) && !address.Equals(IPAddress.IPv6Any);
+    public static bool KnownTunnel(string description)=>new[] { "WireGuard","Wintun","TAP-Windows","OpenVPN","Tailscale","ZeroTier","Fortinet","GlobalProtect","VPN" }
+        .Any(token=>description.Contains(token,StringComparison.OrdinalIgnoreCase));
+    internal static async Task<ProbeResult> ProbeHttps(Uri target, IPAddress[] sources, int v4, int v6, CancellationToken cancellationToken)
     {
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
-        using var handler=new SocketsHttpHandler { AllowAutoRedirect=false, UseProxy=false, UseCookies=false,
-            MaxResponseHeadersLength=16, ConnectTimeout=TimeSpan.FromSeconds(3), AutomaticDecompression=DecompressionMethods.None };
+        using var handler=CreateHandler();
         handler.ConnectCallback=async (context,ct)=>
         {
             IPAddress[] addresses;
@@ -93,6 +105,9 @@ public sealed class ConnectivityProbe
         else socket.SetSocketOption(SocketOptionLevel.IPv6,(SocketOptionName)31,index); // IPV6_UNICAST_IF
         socket.Bind(new IPEndPoint(source,0));
     }
+    internal static SocketsHttpHandler CreateHandler()=>new() { AllowAutoRedirect=false,UseProxy=false,UseCookies=false,
+        MaxResponseHeadersLength=16,MaxResponseDrainSize=0,ResponseDrainTimeout=TimeSpan.Zero,
+        ConnectTimeout=TimeSpan.FromSeconds(3),AutomaticDecompression=DecompressionMethods.None };
     private static bool BestInterfaceMatches(IPAddress destination,int index)
     {
         byte[] address=destination.AddressFamily==AddressFamily.InterNetwork ? new byte[16] : new byte[28];
