@@ -1,7 +1,7 @@
 <Window x:Class="WiFiGuard.Desktop.SettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="设置 · WiFiGuard" Width="620" Height="720" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
- Background="{StaticResource CanvasBrush}" Foreground="{StaticResource TextBrush}" FontFamily="Microsoft YaHei UI" FontSize="13">
- <Border Background="{StaticResource CanvasBrush}"><Grid Margin="28,24">
+ Background="{DynamicResource CanvasBrush}" Foreground="{DynamicResource TextBrush}" FontFamily="Microsoft YaHei UI" FontSize="13">
+ <Border Background="{DynamicResource CanvasBrush}"><Grid Margin="28,24">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <StackPanel Margin="0,0,0,20"><TextBlock Text="设置" FontSize="25" FontWeight="SemiBold"/><TextBlock Text="让无线守护按你的习惯运行。" Style="{StaticResource Muted}" Margin="0,5,0,0"/></StackPanel>
   <ScrollViewer Grid.Row="1"><StackPanel Margin="0,0,12,0">
@@ -14,7 +14,7 @@
    </Grid>
    <CheckBox x:Name="AutoRecoveryCheck" Content="所有网站都不可达时，重启并打开 Wi-Fi"/>
    <TextBlock Text="若要主动关闭 Wi-Fi，请先暂停监测或关闭自动恢复。" Style="{StaticResource Muted}" FontSize="11" Margin="0,-5,0,18"/>
-   <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,0,0,18"/>
+   <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,0,0,18"/>
    <TextBlock Text="启动与后台" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,16"/>
    <CheckBox x:Name="AutoStartCheck" Content="开机自启动（当前用户登录 Windows 后启动）"/>
    <CheckBox x:Name="MonitoringCheck" Content="打开软件时自动开始监测"/>
@@ -22,9 +22,10 @@
    <CheckBox x:Name="MinimizeCheck" Content="最小化时也收起到系统托盘"/>
    <CheckBox x:Name="StartHiddenCheck" Content="启动时直接收起到托盘"/>
    <CheckBox x:Name="NotificationCheck" Content="恢复 Wi-Fi 时显示托盘通知"/>
-   <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,0,0,18"/>
+   <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,0,0,18"/>
    <TextBlock Text="外观与数据" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
-   <TextBlock Text="当前主题：护眼绿 · 设置保存在本机，无需账号。" Style="{StaticResource Muted}"/>
+   <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="160"/></Grid.ColumnDefinitions><TextBlock Text="界面主题" VerticalAlignment="Center"/><ComboBox x:Name="ThemeInput" Grid.Column="1" SelectedValuePath="Key"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}"/></DataTemplate></ComboBox.ItemTemplate></ComboBox></Grid>
+   <TextBlock Text="主题和其他设置保存在本机，无需账号。" Style="{StaticResource Muted}"/>
    <TextBlock Text="启用自启动会注册当前用户的登录任务。移动软件文件夹后，请重新关闭并开启此选项。" Style="{StaticResource Muted}" FontSize="11" Margin="0,8,0,0"/>
   </StackPanel></ScrollViewer>
   <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">

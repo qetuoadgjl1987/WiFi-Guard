@@ -8,7 +8,7 @@ public partial class SettingsWindow : Window
     private readonly DesktopSettings original;
     public DesktopSettings? Result { get; private set; }
     public SettingsWindow(DesktopSettings settings)
-    { InitializeComponent(); original = settings; Fill(settings); }
+    { InitializeComponent(); original = settings; ThemeInput.ItemsSource = DesktopThemes.Choices; Fill(settings); }
 
     private void Fill(DesktopSettings s)
     {
@@ -17,12 +17,21 @@ public partial class SettingsWindow : Window
         MonitoringCheck.IsChecked = s.StartMonitoring; BackgroundCheck.IsChecked = s.RunInBackground;
         MinimizeCheck.IsChecked = s.MinimizeToTray; StartHiddenCheck.IsChecked = s.StartMinimized;
         NotificationCheck.IsChecked = s.Notifications;
+        ThemeInput.SelectedValue = s.Theme;
     }
     private void DefaultsClick(object sender, RoutedEventArgs e) => Fill(new DesktopSettings());
     internal void SmokeSave()
     {
-        IntervalInput.Text = "120"; TimeoutInput.Text = "7"; BackgroundCheck.IsChecked = false;
+        IntervalInput.Text = "120"; TimeoutInput.Text = "7"; BackgroundCheck.IsChecked = false; ThemeInput.SelectedValue = "Dark";
+        CheckThemeCaption();
         SaveClick(this, new());
+    }
+    internal void CheckThemeCaption()
+    {
+        ThemeInput.UpdateLayout();
+        string label = ((DesktopThemeChoice)ThemeInput.SelectedItem).Label;
+        if (!MainWindow.Descendants(ThemeInput).OfType<System.Windows.Controls.TextBlock>().Any(t => t.Text == label))
+            throw new InvalidOperationException("设置中的主题名称没有正确显示。");
     }
     private void SaveClick(object sender, RoutedEventArgs e)
     {
@@ -35,7 +44,8 @@ public partial class SettingsWindow : Window
                 IntervalSeconds = interval, TimeoutSeconds = timeout, AutomaticRecovery = AutoRecoveryCheck.IsChecked == true,
                 AutoStart = AutoStartCheck.IsChecked == true, StartMonitoring = MonitoringCheck.IsChecked == true,
                 RunInBackground = BackgroundCheck.IsChecked == true, MinimizeToTray = MinimizeCheck.IsChecked == true,
-                StartMinimized = StartHiddenCheck.IsChecked == true, Notifications = NotificationCheck.IsChecked == true
+                StartMinimized = StartHiddenCheck.IsChecked == true, Notifications = NotificationCheck.IsChecked == true,
+                Theme = (string?)ThemeInput.SelectedValue ?? "EyeCare"
             }).Validated();
             DialogResult = true;
         }

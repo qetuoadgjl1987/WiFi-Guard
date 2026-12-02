@@ -37,7 +37,7 @@ internal static class DesktopDiagnostics
         string path = Path.GetFullPath(output); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new
         {
-            result = "passed", version = "0.3.0", readOnly = true, networkMutations = 0,
+            result = "passed", version = "0.3.1", readOnly = true, networkMutations = 0,
             wirelessAdapters = catalog.Adapters.Count, adapterEnabled = adapter.Enabled,
             radioOn = panel.RadioOn, hardwareOff = panel.HardwareOff, networkCount = panel.Networks.Count,
             locationPermissionRequired = panel.Message.Contains("位置权限"),

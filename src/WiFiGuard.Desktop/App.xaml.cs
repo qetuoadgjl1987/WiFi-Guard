@@ -55,16 +55,24 @@ public partial class App : System.Windows.Application
                 window.Left = -10000; window.Top = -10000; window.ShowInTaskbar = false;
                 window.Show(); window.UpdateLayout();
                 if (smoke) window.RunUiSmoke();
+                window.PreviewTheme(Argument(e.Args, "--theme") ?? "EyeCare");
                 Render(window, output);
+                foreach (string theme in new[] { "Light", "Dark" })
+                {
+                    window.PreviewTheme(theme);
+                    Render(window, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "desktop-" + theme.ToLowerInvariant() + ".png"));
+                }
+                window.PreviewTheme("EyeCare");
                 var settings = new SettingsWindow(new WiFiGuard.Core.DesktopSettings()) { Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
                 settings.Show(); settings.UpdateLayout();
+                if (smoke) settings.CheckThemeCaption();
                 Render(settings, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "settings-preview.png"));
                 settings.Close();
                 if (smoke)
                 {
                     var edit = new SettingsWindow(new()) { Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
                     edit.Loaded += (_, _) => edit.Dispatcher.BeginInvoke(edit.SmokeSave);
-                    if (edit.ShowDialog() != true || edit.Result?.IntervalSeconds != 120 || edit.Result.TimeoutSeconds != 7 || edit.Result.RunInBackground)
+                    if (edit.ShowDialog() != true || edit.Result?.IntervalSeconds != 120 || edit.Result.TimeoutSeconds != 7 || edit.Result.RunInBackground || edit.Result.Theme != "Dark")
                         throw new InvalidOperationException("设置对话框没有保存用户输入。");
                 }
                 var help = window.CreateHelpWindow();

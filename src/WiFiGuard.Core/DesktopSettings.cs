@@ -16,9 +16,11 @@ public sealed record DesktopSettings
     public bool StartMinimized { get; init; }
     public bool AutoStart { get; init; }
     public bool Notifications { get; init; } = true;
+    public string Theme { get; init; } = "EyeCare";
 
     public DesktopSettings Validated()
     {
+        _ = DesktopThemes.Colors(Theme);
         if (IntervalSeconds is < 10 or > 3600) throw new InvalidDataException("检测间隔应为 10～3600 秒。");
         if (TimeoutSeconds is < 1 or > 30) throw new InvalidDataException("网站超时应为 1～30 秒。");
         if (Websites is null || Websites.Length is < 1 or > 20)

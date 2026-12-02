@@ -71,18 +71,33 @@ public static class DesktopWifi
                 .OrderByDescending(n => n.Connected).ThenByDescending(n => n.Signal).ToArray());
     }
 
-    public static void SetRadio(Guid target, bool on)
+    public static Task<WifiRadioSnapshot> ReadRadioAsync(Guid target, CancellationToken cancellationToken) => Task.Run(() =>
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var session = new Session();
+        return session.Radio(target);
+    }, cancellationToken);
+
+    public static async Task<RadioChangeResult> SetRadioAsync(Guid target, bool on, CancellationToken cancellationToken)
     {
         using var session = new Session();
-        var states = session.Radio(target);
-        if (on && states.HardwareOff) throw new IOException("硬件无线开关已关闭，软件无法强制开启。");
-        foreach (uint index in states.Phys)
+        return await new RadioSwitchController(new RadioDevice(session, target), new SystemClock()).SetAsync(on, cancellationToken);
+    }
+    private sealed class RadioDevice(Session session, Guid target) : IRadioDevice
+    {
+        public Task<WifiRadioSnapshot> ReadAsync(CancellationToken cancellationToken)
         {
-            var state = new Native.PhyState { Index = index, Software = on ? 1u : 2u };
-            Throw(Native.WlanSetInterface(session.Handle, ref target, 4, (uint)Marshal.SizeOf<Native.PhyState>(), ref state, 0));
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(session.Radio(target));
         }
-        var after = session.Radio(target);
-        if (after.On != on) throw new IOException("无线开关状态未确认，请重新检查。");
+        public Task WriteAsync(uint phy, bool on, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var state = new Native.PhyState { Index = phy, Software = on ? 1u : 2u };
+            var id = target;
+            Throw(Native.WlanSetInterface(session.Handle, ref id, 4, (uint)Marshal.SizeOf<Native.PhyState>(), ref state, 0));
+            return Task.CompletedTask;
+        }
     }
 
     public static void Connect(Guid target, string profile)
@@ -103,7 +118,7 @@ public static class DesktopWifi
     {
         public nint Handle { get; }
         public Session() { Throw(Native.WlanOpenHandle(2, 0, out _, out var handle)); Handle = handle; }
-        public (bool? On, bool HardwareOff, uint[] Phys) Radio(Guid target)
+        public WifiRadioSnapshot Radio(Guid target)
         {
             Throw(Native.WlanQueryInterface(Handle, ref target, 4, 0, out var size, out var pointer, out _));
             try
@@ -111,9 +126,7 @@ public static class DesktopWifi
                 int count = Marshal.ReadInt32(pointer);
                 if (count is < 1 or > 64 || size < 4 + count * 12) throw new IOException("无线开关状态无效。");
                 var states = Enumerable.Range(0, count).Select(i => Marshal.PtrToStructure<Native.PhyState>(pointer + 4 + i * 12)).ToArray();
-                bool? on = states.All(s => s.Software == 1 && s.Hardware == 1) ? true :
-                    states.All(s => s.Software == 2 || s.Hardware == 2) ? false : null;
-                return (on, states.All(s => s.Hardware == 2), states.Select(s => s.Index).ToArray());
+                return new(states.Select(s => new WifiPhyRadio(s.Index, s.Software, s.Hardware)).ToArray());
             }
             finally { Native.WlanFreeMemory(pointer); }
         }
@@ -187,11 +200,13 @@ public sealed class DesktopWifiDevice(AdapterIdentity target, PowerShellRunner r
     public Task RestartAdapterAsync() => Run("Restart");
     public async Task TurnRadioOnAsync()
     {
+        RadioChangeResult result;
         for (int attempt = 0; ; attempt++)
         {
-            try { await Task.Run(() => DesktopWifi.SetRadio(target.InterfaceGuid, true)); return; }
+            try { result = await Task.Run(() => DesktopWifi.SetRadioAsync(target.InterfaceGuid, true, CancellationToken.None)); break; }
             catch (IOException) when (attempt < 4) { await Task.Delay(500); }
         }
+        if (!result.Confirmed) throw new IOException(result.Message);
     }
     public Task ReconnectAsync()
     {

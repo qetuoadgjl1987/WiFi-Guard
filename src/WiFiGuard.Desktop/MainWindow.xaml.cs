@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.Windows.Interop;
 using WiFiGuard.Core;
 using WiFiGuard.Windows;
 using Forms = System.Windows.Forms;
@@ -20,15 +21,17 @@ public sealed class WebsiteRow(string website) : INotifyPropertyChanged
     public string Host => new Uri(Website).Host;
     public string Status { get; private set; } = "待检测";
     public string Timing { get; private set; } = "—";
-    public Brush StatusBrush { get; private set; } = new SolidColorBrush(Color.FromRgb(159, 179, 159));
+    private bool? reachable;
+    public Brush StatusBrush => ThemeManager.Brush(reachable == true ? "AccentBrush" : reachable == false ? "WarningBrush" : "MutedBrush");
     public event PropertyChangedEventHandler? PropertyChanged;
     public void Update(WebsiteCheck result)
     {
         Status = result.Reachable ? "● 可访问" : "● 不可达";
         Timing = result.Reachable ? $"{result.ElapsedMilliseconds} ms · {result.Detail}" : result.Detail;
-        StatusBrush = new SolidColorBrush(result.Reachable ? Color.FromRgb(182, 214, 146) : Color.FromRgb(226, 186, 125));
+        reachable = result.Reachable;
         PropertyChanged?.Invoke(this, new(null));
     }
+    public void RefreshTheme() => PropertyChanged?.Invoke(this, new(nameof(StatusBrush)));
 }
 
 public partial class MainWindow : Window
@@ -53,6 +56,9 @@ public partial class MainWindow : Window
     private Task currentMutation = Task.CompletedTask;
     private bool initializing = true, busy, scanning, monitoring, exiting, resourcesDisposed, blocked, settingSwitch;
     private bool testingTray;
+    private bool changingTheme, radioPolling;
+    private long radioRevision;
+    private DateTime nextRadioRead = DateTime.MinValue;
     private DateTime nextCheck = DateTime.Now;
     private long settingsRevision;
     private string? lastProfile, loadWarning;
@@ -69,6 +75,7 @@ public partial class MainWindow : Window
             { loadWarning = "原设置文件无法读取，暂用默认值；保存设置前请检查备份。"; settings = new() { AutomaticRecovery = false }; }
         }
         if (integrationTest) settings = settings with { RunInBackground = true, Notifications = false, StartMonitoring = false, StartMinimized = false };
+        ApplyTheme();
         WebsitesList.ItemsSource = websites; ActivityList.ItemsSource = activity;
         ReplaceWebsites();
         Loaded += WindowLoaded;
@@ -79,6 +86,8 @@ public partial class MainWindow : Window
         {
             UpdateFooter();
             if (monitoring && !busy && !exiting && DateTime.Now >= nextCheck) StartCheck();
+            if (!busy && !scanning && !radioPolling && !initializing && !exiting && DateTime.Now >= nextRadioRead)
+                _ = SynchronizeRadioAsync();
         };
         if (preview) FillPreview();
     }
@@ -184,7 +193,7 @@ public partial class MainWindow : Window
                 () => monitoring && CanModify && !blocked && lease?.Acquired == true && currentTarget is not null &&
                     revision == settingsRevision && target?.Identity == currentTarget.Identity && !exiting,
                 () => Recover(currentTarget!),
-                () => { SetStatus("正在恢复 Wi-Fi", "全部网站不可达，正在重启并打开 Wi-Fi。", false); Log("全部检测网站不可达，开始恢复 Wi-Fi。"); },
+                () => { radioRevision++; SetStatus("正在恢复 Wi-Fi", "全部网站不可达，正在重启并打开 Wi-Fi。", false); Log("全部检测网站不可达，开始恢复 Wi-Fi。"); },
                 cycleCancellation.Token);
             if (revision != settingsRevision) return;
             foreach (var check in result.Checks)
@@ -223,6 +232,7 @@ public partial class MainWindow : Window
     {
         if (target is null || scanning || exiting || preview) return;
         var selected = target;
+        long revision = radioRevision;
         scanning = true; ScanButton.IsEnabled = false; AdapterChoice.IsEnabled = false;
         ScanInfo.Text = scan ? "正在扫描附近网络…" : "正在读取无线状态…";
         try
@@ -231,6 +241,7 @@ public partial class MainWindow : Window
             var catalog = await new AdapterCatalog(runner).ReadAsync(null, lifetime.Token);
             var adapter = catalog.Adapters.SingleOrDefault(a => a.Identity == selected.Identity);
             if (adapter is null) throw new IOException("无线网卡已移除或身份变化。");
+            if (revision != radioRevision || target?.Identity != selected.Identity) return;
             if (!adapter.Enabled)
             {
                 SetSwitch(false); NetworksList.ItemsSource = null; NetworkEmpty.Visibility = Visibility.Visible;
@@ -238,8 +249,8 @@ public partial class MainWindow : Window
                 return;
             }
             var result = await Task.Run(() => DesktopWifi.ReadAsync(selected.Identity.InterfaceGuid, scan, lifetime.Token));
-            if (target?.Identity != selected.Identity) return;
-            SetSwitch(result.RadioOn == true);
+            if (target?.Identity != selected.Identity || revision != radioRevision) return;
+            SetSwitch(result.RadioOn);
             NetworksList.ItemsSource = result.Networks;
             NetworkEmpty.Visibility = result.Networks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             NetworkEmpty.Text = result.Message;
@@ -250,45 +261,90 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
-        { SetSwitch(false); ScanInfo.Text = ex.Message; NetworkEmpty.Text = "无法读取网络列表，请检查无线服务或权限。"; NetworkEmpty.Visibility = Visibility.Visible; }
-        finally { scanning = false; ScanButton.IsEnabled = !busy; AdapterChoice.IsEnabled = !busy; }
+        { if (revision == radioRevision) { await SynchronizeRadioAsync(); ScanInfo.Text = ex.Message; NetworkEmpty.Text = "无法读取网络列表，请检查无线服务或权限。"; NetworkEmpty.Visibility = Visibility.Visible; } }
+        finally { scanning = false; UpdateButtons(); }
     }
 
-    private void SetSwitch(bool value) { settingSwitch = true; WifiSwitch.IsChecked = value; settingSwitch = false; }
+    private void SetSwitch(bool? value)
+    {
+        settingSwitch = true; WifiSwitch.IsChecked = value;
+        WifiSwitch.ToolTip = value is null ? "Windows 状态暂未确认，正在同步" : value == true ? "Wi-Fi 当前已打开" : "Wi-Fi 当前已关闭";
+        settingSwitch = false;
+    }
+
+    private async Task SynchronizeRadioAsync()
+    {
+        if (target is null || radioPolling || preview || exiting) return;
+        radioPolling = true;
+        var selected = target; long revision = radioRevision;
+        try
+        {
+            var state = await DesktopWifi.ReadRadioAsync(selected.Identity.InterfaceGuid, lifetime.Token);
+            if (target?.Identity == selected.Identity && revision == radioRevision && !exiting) SetSwitch(state.On);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Administratively disabled adapters disappear from WLAN, but still have a known off state.
+            bool? actualOn = null;
+            try
+            {
+                var catalog = await new AdapterCatalog(runner).ReadAsync(null, lifetime.Token);
+                if (catalog.Adapters.FirstOrDefault(a => a.Identity == selected.Identity) is { Enabled: false }) actualOn = false;
+            }
+            catch (Exception) { /* Keep the state unknown; the next scheduled read will retry. */ }
+            if (target?.Identity == selected.Identity && revision == radioRevision && !exiting) SetSwitch(actualOn);
+        }
+        finally { radioPolling = false; nextRadioRead = DateTime.Now.AddSeconds(3); }
+    }
+
+    private void ApplyRadioResult(RadioChangeResult result)
+    {
+        SetSwitch(result.ActualOn);
+        ScanInfo.Text = result.Message;
+        if (result.ActualOn == false)
+        {
+            NetworksList.ItemsSource = null; NetworkEmpty.Visibility = Visibility.Visible;
+            NetworkEmpty.Text = "Wi-Fi 已关闭";
+        }
+    }
 
     private async void WifiToggleClick(object sender, RoutedEventArgs e)
     {
         if (settingSwitch || preview) return;
         bool on = WifiSwitch.IsChecked == true;
         if (!CanModify || lease?.Acquired != true || target is null)
-        { SetSwitch(!on); Log("请先授予管理员权限并选择可用网卡。"); return; }
+        { await SynchronizeRadioAsync(); Log("请先授予管理员权限并选择可用网卡。"); return; }
         currentMutation = ChangeWifiAsync(on);
         await currentMutation;
     }
     private async Task ChangeWifiAsync(bool on)
     {
         if (target is null) return;
-        busy = true; UpdateButtons();
+        busy = true; radioRevision++; UpdateButtons();
         try
         {
             var device = new DesktopWifiDevice(target.Identity, runner, () => lastProfile);
-            if (on) { await device.EnableAdapterAsync(); await device.TurnRadioOnAsync(); }
-            else await Task.Run(() => DesktopWifi.SetRadio(target.Identity.InterfaceGuid, false));
-            Log(on ? "Wi-Fi 已打开。" : "Wi-Fi 已关闭；自动恢复开启时，检测断网会重新打开。");
+            if (on) await device.EnableAdapterAsync();
+            var result = await Task.Run(() => DesktopWifi.SetRadioAsync(target.Identity.InterfaceGuid, on, CancellationToken.None));
+            ApplyRadioResult(result);
+            Log(result.Message);
+            if (result.Confirmed && !on) Log("自动恢复开启时，检测断网会重新打开 Wi-Fi。");
             nextCheck = DateTime.Now.AddSeconds(settings.IntervalSeconds);
-            await RefreshNetworks(on);
+            if (result.Confirmed && on) await RefreshNetworks(true);
         }
-        catch (Exception ex) { SetSwitch(!on); ShowError(ex); }
-        finally { busy = false; UpdateButtons(); }
+        catch (Exception ex) { await SynchronizeRadioAsync(); ShowError(ex); }
+        finally { busy = false; nextRadioRead = DateTime.MinValue; UpdateButtons(); }
     }
 
     private async void ScanClick(object sender, RoutedEventArgs e) => await RefreshNetworks(true);
     private void CheckClick(object sender, RoutedEventArgs e) { if (!preview) StartCheck(); }
-    private void MonitorClick(object sender, RoutedEventArgs e) => ToggleMonitoring();
-    private void ToggleMonitoring()
+    private void MonitorSwitchClick(object sender, RoutedEventArgs e) => SetMonitoring(MonitorSwitch.IsChecked == true);
+    private void ToggleMonitoring() => SetMonitoring(!monitoring);
+    private void SetMonitoring(bool enabled)
     {
         if (preview && !testingTray) return;
-        monitoring = !monitoring;
+        monitoring = enabled;
         if (!monitoring) cycleCancellation?.Cancel();
         else { blocked = false; nextCheck = DateTime.Now; }
         Log(monitoring ? "已开始监测。" : "已暂停监测和自动恢复。");
@@ -390,12 +446,34 @@ public partial class MainWindow : Window
                     await new AutoStartManager(runner).SetAsync(settings.AutoStart, Environment.ProcessPath!);
                 throw;
             }
-            settings = updated; blocked = false; settingsRevision++; cycleCancellation?.Cancel();
+            settings = updated; ApplyTheme(); blocked = false; settingsRevision++; cycleCancellation?.Cancel();
             nextCheck = DateTime.Now.AddSeconds(1); Log("设置已保存。"); UpdateButtons();
             if (settings.AutomaticRecovery && !CanModify && !readOnly) await Authorize();
         }
         catch (Exception ex) { ShowError(ex); }
     }
+
+    private void ApplyTheme()
+    {
+        ThemeManager.Apply(settings.Theme);
+        changingTheme = true;
+        ThemeChoice.ItemsSource = DesktopThemes.Choices;
+        ThemeChoice.SelectedValue = settings.Theme;
+        changingTheme = false;
+        foreach (var row in websites) row.RefreshTheme();
+    }
+    private void ThemeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (changingTheme || ThemeChoice.SelectedValue is not string theme || theme == settings.Theme) return;
+        try
+        {
+            var updated = (settings with { Theme = theme }).Validated();
+            if (!preview) store.Save(updated);
+            settings = updated; ApplyTheme(); Log("已切换为" + DesktopThemes.Choices.Single(t => t.Key == theme).Label + "。");
+        }
+        catch (Exception ex) { ApplyTheme(); ShowError(ex); }
+    }
+    internal void PreviewTheme(string theme) { settings = (settings with { Theme = theme }).Validated(); ApplyTheme(); UpdateLayout(); }
 
     private async void AuthorizeClick(object sender, RoutedEventArgs e)
     {
@@ -418,13 +496,13 @@ public partial class MainWindow : Window
     private void SetStatus(string title, string subtitle, bool? online)
     {
         StatusTitle.Text = title; StatusSubtitle.Text = subtitle;
-        StatusDot.Foreground = (Brush)FindResource(online == false ? "WarningBrush" : online == true ? "AccentBrush" : "MutedBrush");
+        StatusDot.SetResourceReference(TextBlock.ForegroundProperty, online == false ? "WarningBrush" : online == true ? "AccentBrush" : "MutedBrush");
         if (tray is not null) tray.Text = ("WiFiGuard · " + title)[..Math.Min(63, ("WiFiGuard · " + title).Length)];
     }
     private void UpdateButtons()
     {
         CheckButton.IsEnabled = !busy && !initializing && !exiting;
-        MonitorButton.Content = monitoring ? "暂停监测" : "开始监测";
+        MonitorSwitch.IsChecked = monitoring;
         WifiSwitch.IsEnabled = !busy && CanModify && lease?.Acquired == true && target is not null;
         AdapterChoice.IsEnabled = !busy && !scanning; ScanButton.IsEnabled = !busy && !scanning && target is not null;
         if (trayMonitor is not null) trayMonitor.Text = monitoring ? "暂停监测" : "开始监测";
@@ -507,8 +585,6 @@ public partial class MainWindow : Window
         if (tray is not null) { tray.Visible = false; tray.ContextMenuStrip?.Dispose(); tray.Dispose(); }
         trayIcon?.Dispose(); lease?.Dispose(); probe.Dispose();
     }
-    private void TitleDrag(object sender, MouseButtonEventArgs e)
-    { if (e.ChangedButton == MouseButton.Left && e.OriginalSource is not Button) { if (e.ClickCount == 2) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; else DragMove(); } }
     private void CloseClick(object sender, RoutedEventArgs e) => Close();
     private void MinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void LocationClick(object sender, RoutedEventArgs e) => OpenSystem("ms-settings:privacy-location");
@@ -527,7 +603,7 @@ public partial class MainWindow : Window
             body.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
             body.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("MutedBrush"), Margin = new Thickness(0, 0, 0, 22), LineHeight = 23 });
         }
-        Add("开始使用", "打开软件后允许管理员授权，选择左侧无线网卡。默认每 60 秒检查一次，点击“立即检测”可马上检查；点击“暂停监测”同时暂停自动恢复。");
+        Add("开始使用", "打开软件后允许管理员授权，选择左侧无线网卡。默认每 60 秒检查一次，点击“立即检测”可马上检查；关闭“自动监测”开关会同时暂停自动恢复。");
         Add("管理 Wi-Fi", "左侧开关控制无线功能。点击“扫描”刷新附近网络；已保存的网络可直接连接，新网络点击“系统连接”后在 Windows 中输入密码。若提示位置权限，按提示打开 Windows 位置设置后重新扫描。");
         Add("自定义检测网站", "在输入框填写域名或完整网址，点击“添加网站”，设置立即保存在本机。至少保留一个网站。任一网站能访问即算联网，所有网站都失败时才恢复 Wi-Fi。");
         Add("断网后会做什么", "开启自动恢复时，软件会启用网卡、重启网卡，并将 Wi-Fi 无线开关打开，再尝试连接刚才的已保存网络。硬件开关和飞行模式可能需要手动处理。Wi-Fi 已打开不等于互联网已经恢复，下一轮会重新检测。要主动关闭 Wi-Fi，请先暂停监测或关闭自动恢复。");
@@ -535,7 +611,8 @@ public partial class MainWindow : Window
         Add("托盘与退出", "默认关闭主窗口后继续在后台运行。双击 Windows 托盘图标恢复窗口，右键可暂停、检测、打开设置和帮助，或选择“退出软件”。设置中可关闭后台运行。");
         Add("开机自启动与设置", "设置中可调整检测间隔、超时、自动恢复、登录自启动、启动时监测、托盘行为和通知。自启动在当前用户登录后运行，需要管理员授权。移动软件目录后请重新设置自启动。");
         Add("检测范围", "网站检测使用本机当前网络及系统代理。有线或 VPN 能上网时也会判为联网；路由器或宽带断网也会触发恢复，但重启 Wi-Fi 不能修复上游故障。程序不会修改密码或驱动。");
-        Add("关于", "WiFiGuard 0.3.0 · 护眼绿主题\n设置文件：" + store.FilePath);
+        Add("外观与窗口", "顶部模式下拉框可切换护眼、浅色或深色模式，选择会自动保存。拖动顶部标题栏空白处移动窗口，双击标题栏最大化或还原。");
+        Add("关于", "WiFiGuard 0.3.1\n设置文件：" + store.FilePath);
         help.Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         return help;
     }
@@ -558,11 +635,38 @@ public partial class MainWindow : Window
         LastCheck.Text = "上次检测 16:30:12  ·  2/2 个网站可达";
         Footer.Text = "下次检测 42 秒后  ·  自动恢复开启  ·  关闭窗口后继续托盘运行";
         ScanInfo.Text = "扫描完成 · 4 个可用网络";
+        MonitorSwitch.IsChecked = monitoring;
         Log("网络检测正常，2 个网站可达。"); Log("已连接保存的无线网络。"); Log("无线守护已开始监测。");
     }
 
     public void RunUiSmoke()
     {
+        ApplyRadioResult(new(false, false, "已读取实际关闭状态"));
+        if (WifiSwitch.IsChecked != false) throw new InvalidOperationException("切换未确认时，界面错误地回滚为打开。");
+        ApplyRadioResult(new(false, null, "状态暂未知"));
+        if (WifiSwitch.IsChecked is not null) throw new InvalidOperationException("未知无线状态被伪装成打开或关闭。");
+        FillPreview(); UpdateLayout();
+        foreach (var theme in DesktopThemes.Choices)
+        {
+            ThemeChoice.IsDropDownOpen = true;
+            ThemeChoice.SelectedValue = theme.Key;
+            ThemeChoice.IsDropDownOpen = false;
+            UpdateLayout();
+            if (settings.Theme != theme.Key) throw new InvalidOperationException("主题选择没有应用到设置。");
+            var expected = (Color)ColorConverter.ConvertFromString(DesktopThemes.Colors(theme.Key)["CanvasBrush"]);
+            if (((SolidColorBrush)Background).Color != expected) throw new InvalidOperationException("主题未更新窗口背景。");
+            var monitorLabel = Descendants(MonitorSwitch).OfType<TextBlock>().First(t => t.Text == "自动监测");
+            var textColor = (Color)ColorConverter.ConvertFromString(DesktopThemes.Colors(theme.Key)["TextBrush"]);
+            if (((SolidColorBrush)monitorLabel.Foreground).Color != textColor) throw new InvalidOperationException("监测开关文字未跟随主题，可能不可读。");
+            var label = Descendants(ThemeChoice).OfType<TextBlock>().First(t => t.Text == theme.Label);
+            var center = label.TranslatePoint(new Point(label.ActualWidth / 2, label.ActualHeight / 2), ThemeChoice);
+            if (Math.Abs(center.X - ThemeChoice.ActualWidth / 2) > 1.5 || Math.Abs(center.Y - ThemeChoice.ActualHeight / 2) > 1.5)
+                throw new InvalidOperationException("主题文字没有水平和垂直居中。");
+        }
+        PreviewTheme("EyeCare");
+        if (NativeHit(new Point(450, 35)) != 2) throw new InvalidOperationException("标题栏空白处没有启用 Windows 拖动命中区。");
+        var themeCenter = ThemeChoice.TranslatePoint(new Point(ThemeChoice.ActualWidth / 2, ThemeChoice.ActualHeight / 2), this);
+        if (NativeHit(themeCenter) != 1) throw new InvalidOperationException("主题选择器错误地成为拖动区域。");
         int count = websites.Count;
         WebsiteInput.Text = "https://example.com/check"; AddWebsite();
         if (websites.Count != count + 1 || settings.Websites.Length != count + 1) throw new InvalidOperationException("添加网站未更新设置。");
@@ -577,12 +681,33 @@ public partial class MainWindow : Window
         ShowFromTray();
         if (!IsVisible) throw new InvalidOperationException("托盘恢复窗口失败。");
         bool before = monitoring;
+        MonitorSwitch.IsChecked = !before;
+        MonitorSwitch.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (monitoring == before || MonitorSwitch.IsChecked != monitoring) throw new InvalidOperationException("监测开关未生效。");
+        MonitorSwitch.IsChecked = before;
+        MonitorSwitch.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         trayMonitor!.PerformClick();
-        if (monitoring == before) throw new InvalidOperationException("托盘暂停菜单未生效。");
+        if (monitoring == before || MonitorSwitch.IsChecked != monitoring) throw new InvalidOperationException("托盘菜单未同步监测开关。");
         trayMonitor.PerformClick();
         testingTray = false;
         FillPreview();
     }
+
+    internal static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i); yield return child;
+            foreach (var descendant in Descendants(child)) yield return descendant;
+        }
+    }
+    private int NativeHit(Point point)
+    {
+        var screen = PointToScreen(point);
+        int coordinates = ((int)screen.Y << 16) | ((int)screen.X & 0xffff);
+        return (int)SendMessage(new WindowInteropHelper(this).Handle, 0x0084, 0, (nint)coordinates);
+    }
+    [DllImport("user32.dll")] private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
 
     internal async Task RunLiveSmokeAsync(string output)
     {

@@ -65,7 +65,7 @@ public class DesktopTests
             {
                 AdapterGuid = Guid.NewGuid(), Websites = ["https://example.com/check"], IntervalSeconds = 120, TimeoutSeconds = 7,
                 AutomaticRecovery = false, AutoStart = true, StartMonitoring = false, RunInBackground = false,
-                MinimizeToTray = true, StartMinimized = true, Notifications = false
+                MinimizeToTray = true, StartMinimized = true, Notifications = false, Theme = "Dark"
             };
             store.Save(settings);
             Assert.Equal(JsonSerializer.Serialize(settings, DesktopSettings.Json), JsonSerializer.Serialize(store.Load(), DesktopSettings.Json));

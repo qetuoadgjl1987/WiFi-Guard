@@ -10,16 +10,28 @@
   <SolidColorBrush x:Key="MutedBrush" Color="#9FB39F"/>
   <SolidColorBrush x:Key="AccentBrush" Color="#B6D692"/>
   <SolidColorBrush x:Key="WarningBrush" Color="#E2BA7D"/>
+  <SolidColorBrush x:Key="AccentTextBrush" Color="#19261A"/>
+  <SolidColorBrush x:Key="ButtonBrush" Color="#283C2F"/>
+  <SolidColorBrush x:Key="BrandBrush" Color="#2D4533"/>
+  <SolidColorBrush x:Key="BadgeBrush" Color="#263A2D"/>
+  <SolidColorBrush x:Key="NetworkBrush" Color="#203328"/>
+  <SolidColorBrush x:Key="SelectionBrush" Color="#547347"/>
+  <SolidColorBrush x:Key="SwitchOffBrush" Color="#465547"/>
+  <SolidColorBrush x:Key="SwitchKnobBrush" Color="#DDE5D8"/>
+  <SolidColorBrush x:Key="SwitchOnBrush" Color="#9FBF7B"/>
+  <SolidColorBrush x:Key="SwitchOnKnobBrush" Color="#18271A"/>
+  <SolidColorBrush x:Key="PermissionBackgroundBrush" Color="#443B25"/>
+  <SolidColorBrush x:Key="PermissionTextBrush" Color="#E8D5A3"/>
   <Style TargetType="Window">
-   <Setter Property="Background" Value="{StaticResource CanvasBrush}"/>
-   <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+   <Setter Property="Background" Value="{DynamicResource CanvasBrush}"/>
+   <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
    <Setter Property="FontFamily" Value="Microsoft YaHei UI"/>
    <Setter Property="FontSize" Value="13"/>
   </Style>
-  <Style x:Key="Muted" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource MutedBrush}"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+  <Style x:Key="Muted" TargetType="TextBlock"><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
   <Style TargetType="Button">
-   <Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="Background" Value="#283C2F"/>
-   <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/><Setter Property="Padding" Value="14,8"/>
+   <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="{DynamicResource ButtonBrush}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/><Setter Property="Padding" Value="14,8"/>
    <Setter Property="Cursor" Value="Hand"/><Setter Property="MinHeight" Value="34"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
     <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
@@ -32,42 +44,57 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-   <Setter Property="Background" Value="{StaticResource AccentBrush}"/><Setter Property="Foreground" Value="#19261A"/><Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Background" Value="{DynamicResource AccentBrush}"/><Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/><Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
-  <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="{StaticResource PanelBrush}"/><Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="20"/></Style>
+  <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="{DynamicResource PanelBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="20"/></Style>
   <Style TargetType="TextBox">
-   <Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="Background" Value="{StaticResource InsetBrush}"/>
-   <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/><Setter Property="CaretBrush" Value="{StaticResource AccentBrush}"/>
-   <Setter Property="Padding" Value="10,8"/><Setter Property="MinHeight" Value="35"/><Setter Property="SelectionBrush" Value="#547347"/>
+   <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="{DynamicResource InsetBrush}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/><Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}"/>
+   <Setter Property="Padding" Value="10,8"/><Setter Property="MinHeight" Value="35"/><Setter Property="SelectionBrush" Value="{DynamicResource SelectionBrush}"/>
   </Style>
-  <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="Margin" Value="0,0,0,15"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+  <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Margin" Value="0,0,0,15"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
   <Style TargetType="ComboBox">
-   <Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="Background" Value="{StaticResource InsetBrush}"/><Setter Property="MinHeight" Value="34"/>
+   <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="{DynamicResource InsetBrush}"/><Setter Property="MinHeight" Value="34"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
     <Grid>
      <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
-      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="{StaticResource InsetBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="5"><TextBlock Text="⌄" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"/></Border></ControlTemplate></ToggleButton.Template>
+      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="{DynamicResource InsetBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="5"><TextBlock Text="⌄" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"/></Border></ControlTemplate></ToggleButton.Template>
      </ToggleButton>
      <ContentPresenter Margin="9,6,25,6" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" IsHitTestVisible="False" VerticalAlignment="Center"/>
      <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
-      <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="220"><ScrollViewer><ItemsPresenter/></ScrollViewer></Border>
+      <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="220"><ScrollViewer><ItemsPresenter/></ScrollViewer></Border>
      </Popup>
     </Grid>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
-  <Style TargetType="ComboBoxItem"><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="Background" Value="{StaticResource PanelBrush}"/><Setter Property="Padding" Value="9,8"/></Style>
+  <Style TargetType="ComboBoxItem"><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="{DynamicResource PanelBrush}"/><Setter Property="Padding" Value="9,8"/></Style>
+  <Style x:Key="ThemeSelector" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+   <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+    <Grid>
+     <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="{DynamicResource BadgeBrush}" CornerRadius="8"><TextBlock Text="⌄" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0" Foreground="{DynamicResource AccentBrush}"/></Border></ControlTemplate></ToggleButton.Template>
+     </ToggleButton>
+     <ContentPresenter x:Name="ThemeCaption" Margin="24,0,24,0" VerticalAlignment="Center" HorizontalAlignment="Stretch" TextElement.Foreground="{DynamicResource AccentBrush}" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" IsHitTestVisible="False"/>
+     <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
+      <Border MinWidth="122" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"><ItemsPresenter/></Border>
+     </Popup>
+    </Grid>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="Switch" TargetType="CheckBox">
    <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
     <StackPanel Orientation="Horizontal">
-     <Border x:Name="Track" Width="42" Height="24" CornerRadius="12" Background="#465547" Margin="0,0,8,0">
-      <Ellipse x:Name="Thumb" Width="18" Height="18" Fill="#DDE5D8" HorizontalAlignment="Left" Margin="3"/>
+     <Border x:Name="Track" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource SwitchOffBrush}" Margin="0,0,8,0">
+      <Ellipse x:Name="Thumb" Width="18" Height="18" Fill="{DynamicResource SwitchKnobBrush}" HorizontalAlignment="Left" Margin="3"/>
      </Border>
-     <ContentPresenter VerticalAlignment="Center"/>
+     <ContentPresenter VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
     </StackPanel>
     <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True">
-     <Setter TargetName="Track" Property="Background" Value="#9FBF7B"/><Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/><Setter TargetName="Thumb" Property="Fill" Value="#18271A"/>
-    </Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger></ControlTemplate.Triggers>
+     <Setter TargetName="Track" Property="Background" Value="{DynamicResource SwitchOnBrush}"/><Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/><Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource SwitchOnKnobBrush}"/>
+    </Trigger><Trigger Property="IsChecked" Value="{x:Null}"><Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Center"/><Setter TargetName="Track" Property="Background" Value="{DynamicResource WarningBrush}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger></ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="ScrollViewer"><Setter Property="VerticalScrollBarVisibility" Value="Auto"/><Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/></Style>
