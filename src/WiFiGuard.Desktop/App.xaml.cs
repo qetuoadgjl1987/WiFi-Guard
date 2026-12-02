@@ -63,6 +63,12 @@ public partial class App : System.Windows.Application
                     Render(window, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "desktop-" + theme.ToLowerInvariant() + ".png"));
                 }
                 window.PreviewTheme("EyeCare");
+                window.PreviewOverflow(true);
+                Render(window, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "desktop-lists.png"));
+                window.Width = window.MinWidth;
+                Render(window, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "desktop-min-width.png"));
+                window.Width = 1200;
+                window.PreviewOverflow(false);
                 window.PreviewAppearance(125, 18);
                 Render(window, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "desktop-large.png"));
                 var largeSettings = new SettingsWindow(new() { UiScalePercent = 125, FontSize = 18 }) { Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };

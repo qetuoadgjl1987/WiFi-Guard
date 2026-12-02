@@ -497,12 +497,15 @@ public partial class MainWindow : Window
         appliedScale = settings.UiScalePercent;
         System.Windows.Shell.WindowChrome.GetWindowChrome(this).CaptionHeight = 76 * settings.UiScalePercent / 100d;
         double fontScale = settings.FontSize / 13d;
-        MainBody.MinWidth = 990;
-        MainBody.MinHeight = 620 * Math.Max(1, fontScale);
+        double scale = settings.UiScalePercent / 100d;
+        MinWidth = (1040 + Math.Max(0, settings.FontSize - 13) * 24) * scale;
+        MinHeight = (730 + Math.Max(0, settings.FontSize - 13) * 8) * scale;
+        if (Width < MinWidth) Width = MinWidth;
+        if (Height < MinHeight) Height = MinHeight;
         ThemeChoice.Width = 122 * Math.Max(1, fontScale);
         if (tray?.ContextMenuStrip is { } menu)
         {
-            var previous = trayFont; trayFont = new("SimSun", settings.FontSize * .75f);
+            var previous = trayFont; trayFont = new("SimHei", settings.FontSize * .75f);
             menu.Font = trayFont; previous?.Dispose();
         }
     }
@@ -575,7 +578,7 @@ public partial class MainWindow : Window
     {
         trayIcon = CreateIcon();
         tray = new Forms.NotifyIcon { Icon = trayIcon, Text = "WiFiGuard · 无线守护", Visible = true };
-        trayFont = new("SimSun", settings.FontSize * .75f);
+        trayFont = new("SimHei", settings.FontSize * .75f);
         var menu = new Forms.ContextMenuStrip { Font = trayFont };
         menu.Items.Add("打开主窗口", null, (_, _) => Dispatcher.Invoke(ShowFromTray));
         trayMonitor = new Forms.ToolStripMenuItem("暂停监测", null, (_, _) => Dispatcher.Invoke(ToggleMonitoring));
@@ -660,8 +663,8 @@ public partial class MainWindow : Window
         Add("托盘与退出", "默认关闭主窗口后继续在后台运行。双击 Windows 托盘图标恢复窗口，右键可暂停、检测、打开设置和帮助，或选择“退出软件”。设置中可关闭后台运行。");
         Add("开机自启动与设置", "设置中可调整检测间隔、超时、自动恢复、登录自启动、启动时监测、托盘行为和通知。自启动在当前用户登录后运行，需要管理员授权。移动软件目录后请重新设置自启动。");
         Add("检测范围", "网站检测使用本机当前网络及系统代理。有线或 VPN 能上网时也会判为联网；路由器或宽带断网也会触发恢复，但重启 Wi-Fi 不能修复上游故障。程序不会修改密码或驱动。");
-        Add("外观与窗口", "顶部可切换护眼、浅色或深色模式。设置中的“界面与字体”可以调整整体缩放（85%～125%）和宋体字号（12～18），保存后立即生效并在重开时保留。空间不足时可滚动查看，滚动条随主题配色。拖动顶部标题栏空白处移动窗口，双击最大化或还原。");
-        Add("关于", "WiFiGuard 0.4.0\n设置文件：" + store.FilePath);
+        Add("外观与窗口", "顶部可切换护眼、浅色或深色模式。设置中的“界面与字体”可以调整整体缩放（85%～125%）和黑体字号（12～18），保存后立即生效并在重开时保留。Wi-Fi 和检测网站列表各自纵向滚动，最多展示五项，区域随窗口高度适配。窗口有最小宽度限制，底部不显示横向滚动条。拖动顶部标题栏空白处移动窗口，双击最大化或还原。");
+        Add("关于", "WiFiGuard 0.4.1\n设置文件：" + store.FilePath);
         var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         scroll.SetResourceReference(FrameworkElement.LayoutTransformProperty, "UiScaleTransform");
         help.Content = scroll;
@@ -754,17 +757,84 @@ public partial class MainWindow : Window
         foreach (var (scale, font) in new[] { (85, 12), (115, 16), (125, 18) })
         {
             PreviewAppearance(scale, font);
-            if (Math.Abs(FontSize - font) > .01 || FontFamily.Source != "SimSun") throw new InvalidOperationException("宋体字号未应用。");
+            if (Math.Abs(FontSize - font) > .01 || FontFamily.Source != "SimHei") throw new InvalidOperationException("黑体字号未应用。");
             if (Math.Abs(((ScaleTransform)((FrameworkElement)Content).LayoutTransform).ScaleX - scale / 100d) > .01)
                 throw new InvalidOperationException("界面缩放未应用。");
             if (NativeHit(new Point(450 * scale / 100d, 35 * scale / 100d)) != 2)
                 throw new InvalidOperationException("缩放后标题栏无法拖动。");
-            BodyScroll.ScrollToBottom(); BodyScroll.ScrollToRightEnd(); UpdateLayout();
-            CheckScrollbars(BodyScroll);
+            CheckScrollbars(MainBody);
         }
-        PreviewAppearance(100, 13); BodyScroll.ScrollToHome(); BodyScroll.ScrollToLeftEnd();
+        PreviewAppearance(100, 13);
+        CheckListLayout();
         testingTray = false;
         FillPreview();
+    }
+
+    internal void PreviewOverflow(bool enabled)
+    {
+        if (enabled)
+        {
+            NetworksList.ItemsSource = Enumerable.Range(1, 12).Select(i =>
+                new WifiNetwork($"Network_{i:00}", "saved-profile", (uint)(100 - i * 4), true, i == 1)).ToArray();
+            websites.Clear();
+            for (int i = 1; i <= 12; i++)
+            {
+                var row = new WebsiteRow($"https://site{i:00}.example/");
+                row.Update(new(row.Website, true, 25 + i * 3, "HTTP 200")); websites.Add(row);
+            }
+            WebsiteCount.Text = "12 个检测网站"; ScanInfo.Text = "扫描完成 · 12 个可用网络";
+        }
+        else { ReplaceWebsites(); FillPreview(); }
+        UpdateLayout();
+        foreach (var list in new[] { NetworksList, WebsitesList })
+            Descendants(list).OfType<ScrollViewer>().First().ScrollToHome();
+        UpdateLayout();
+    }
+
+    private void CheckListLayout()
+    {
+        try
+        {
+            PreviewOverflow(true);
+            foreach (var (percent, font) in new[] { (85, 12), (100, 13), (115, 16), (125, 18) })
+            {
+                PreviewAppearance(percent, font);
+                double scale = percent / 100d;
+                Height = 1400 * scale; UpdateLayout();
+                foreach (var list in new[] { NetworksList, WebsitesList })
+                {
+                    var scroll = Descendants(list).OfType<ScrollViewer>().First();
+                    scroll.ScrollToHome(); UpdateLayout();
+                    if (scroll.ScrollableHeight <= 0 || scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible)
+                        throw new InvalidOperationException("长列表没有在自己的区域内显示纵向滚动条。");
+                    int visible = 0;
+                    var viewport = (ScrollContentPresenter)scroll.Template.FindName("PART_ScrollContentPresenter", scroll);
+                    for (int i = 0; i < list.Items.Count; i++)
+                    {
+                        if (list.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement item) continue;
+                        var top = item.TranslatePoint(new Point(), viewport).Y;
+                        if (Math.Min(top + item.ActualHeight, viewport.ActualHeight) - Math.Max(top, 0) > 1) visible++;
+                    }
+                    if (visible is < 1 or > 5) throw new InvalidOperationException($"列表显示 {visible} 项，超出一至五项的范围。");
+                    scroll.ScrollToEnd(); UpdateLayout();
+                    if (scroll.VerticalOffset < scroll.ScrollableHeight - 1)
+                        throw new InvalidOperationException("无法通过列表自己的滚动条查看最后一项。");
+                }
+                double tallHeight = NetworksList.ActualHeight, tallWebsiteHeight = WebsitesList.ActualHeight;
+                Height = MinHeight; Width = MinWidth - 200 * scale; UpdateLayout();
+                if (ActualWidth < MinWidth - 1) throw new InvalidOperationException("窗口宽度未受最小值限制。");
+                if (NetworksList.ActualHeight > WifiListArea.ActualHeight + 1 || NetworksList.ActualHeight >= tallHeight - 1)
+                    throw new InvalidOperationException("Wi-Fi 列表没有随窗口高度缩小。");
+                if (WebsitesList.ActualHeight <= 0 || WebsitesList.ActualHeight >= tallWebsiteHeight - 1)
+                    throw new InvalidOperationException("检测网站列表没有随窗口高度缩小。");
+                var bounds = MainBody.TransformToAncestor(this).TransformBounds(new Rect(MainBody.RenderSize));
+                if (bounds.Right > ActualWidth + 1 || Descendants(MainBody).OfType<ScrollViewer>()
+                    .Any(s => s.ComputedHorizontalScrollBarVisibility == Visibility.Visible))
+                    throw new InvalidOperationException("最小宽度下内容溢出或出现横向滚动条。");
+                CheckScrollbars(MainBody);
+            }
+        }
+        finally { PreviewAppearance(100, 13); Width = 1200; Height = 840; PreviewOverflow(false); }
     }
 
     internal static void CheckScrollbars(DependencyObject root)

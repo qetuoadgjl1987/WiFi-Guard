@@ -13,6 +13,12 @@ internal static class AppearanceManager
             resources["Font" + size] = size * settings.FontSize / 13d;
         double scale = settings.UiScalePercent / 100d;
         resources["UiScaleTransform"] = new ScaleTransform(scale, scale);
+        double rowScale = Math.Max(1, settings.FontSize / 13d);
+        double networkRow = Math.Ceiling(84 * rowScale), websiteRow = Math.Ceiling(62 * rowScale);
+        resources["NetworkRowHeight"] = networkRow;
+        resources["NetworkViewportMaxHeight"] = 5 * networkRow;
+        resources["WebsiteRowHeight"] = websiteRow;
+        resources["WebsiteViewportMaxHeight"] = 5 * websiteRow;
     }
 
     public static void SizeWindow(Window window, double width, double height, int percent)

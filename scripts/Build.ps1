@@ -19,10 +19,10 @@ try {
         foreach ($taskDoc in @('技术方案.md','测试验收计划.md','实施验证记录.md','人工验收步骤.md')) {
             Copy-Item -LiteralPath (Join-Path $taskRoot ('docs/' + $taskDoc)) -Destination $taskDocs
         }
-        [ordered]@{ version='0.4.0'; builtUtc=[DateTime]::UtcNow.ToString('o'); sourceCommit=(& git rev-parse HEAD);
+        [ordered]@{ version='0.4.1'; builtUtc=[DateTime]::UtcNow.ToString('o'); sourceCommit=(& git rev-parse HEAD);
             sourceDirty=([bool](& git status --porcelain)); runtime='win-x64'; selfContained=$true } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $taskOutput 'build-info.json') -Encoding UTF8
-        $taskZip = Join-Path $taskRoot 'artifacts/WiFiGuard-0.4.0-win-x64.zip'
+        $taskZip = Join-Path $taskRoot 'artifacts/WiFiGuard-0.4.1-win-x64.zip'
         Compress-Archive -LiteralPath $taskOutput -DestinationPath $taskZip -Force
         Get-FileHash -LiteralPath $taskZip -Algorithm SHA256 | Format-List
     }

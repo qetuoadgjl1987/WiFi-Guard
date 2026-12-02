@@ -6,7 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>WiFiGuard</AssemblyName>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/wifi-guard.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

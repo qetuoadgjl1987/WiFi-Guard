@@ -26,6 +26,8 @@
   <SolidColorBrush x:Key="ScrollThumbBrush" Color="#637D69"/>
   <SolidColorBrush x:Key="ScrollHoverBrush" Color="#9FBF7B"/>
   <ScaleTransform x:Key="UiScaleTransform" ScaleX="1" ScaleY="1"/>
+  <sys:Double x:Key="NetworkRowHeight">84</sys:Double><sys:Double x:Key="NetworkViewportMaxHeight">420</sys:Double>
+  <sys:Double x:Key="WebsiteRowHeight">62</sys:Double><sys:Double x:Key="WebsiteViewportMaxHeight">310</sys:Double>
   <sys:Double x:Key="Font10">10</sys:Double><sys:Double x:Key="Font11">11</sys:Double>
   <sys:Double x:Key="Font12">12</sys:Double><sys:Double x:Key="Font13">13</sys:Double>
   <sys:Double x:Key="Font14">14</sys:Double><sys:Double x:Key="Font16">16</sys:Double>
@@ -35,11 +37,11 @@
   <Style TargetType="Window">
    <Setter Property="Background" Value="{DynamicResource CanvasBrush}"/>
    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
-   <Setter Property="FontFamily" Value="SimSun"/>
+   <Setter Property="FontFamily" Value="SimHei"/>
    <Setter Property="FontSize" Value="{DynamicResource Font13}"/>
    <Setter Property="UseLayoutRounding" Value="True"/>
   </Style>
-  <Style TargetType="ToolTip"><Setter Property="FontFamily" Value="SimSun"/><Setter Property="FontSize" Value="{DynamicResource Font13}"/><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="{DynamicResource PanelBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/></Style>
+  <Style TargetType="ToolTip"><Setter Property="FontFamily" Value="SimHei"/><Setter Property="FontSize" Value="{DynamicResource Font13}"/><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="{DynamicResource PanelBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/></Style>
   <Style x:Key="Muted" TargetType="TextBlock"><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
   <Style TargetType="Button">
    <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="{DynamicResource ButtonBrush}"/>
