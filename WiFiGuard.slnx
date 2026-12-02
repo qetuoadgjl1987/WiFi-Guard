@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/WiFiGuard.Core/WiFiGuard.Core.csproj" />
+    <Project Path="src/WiFiGuard.Windows/WiFiGuard.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WiFiGuard.Tests/WiFiGuard.Tests.csproj" />
