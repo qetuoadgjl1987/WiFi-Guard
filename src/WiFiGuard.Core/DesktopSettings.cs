@@ -17,10 +17,14 @@ public sealed record DesktopSettings
     public bool AutoStart { get; init; }
     public bool Notifications { get; init; } = true;
     public string Theme { get; init; } = "EyeCare";
+    public int UiScalePercent { get; init; } = 100;
+    public int FontSize { get; init; } = 13;
 
     public DesktopSettings Validated()
     {
         _ = DesktopThemes.Colors(Theme);
+        if (UiScalePercent is < 85 or > 125) throw new InvalidDataException("界面缩放应为 85～125%。");
+        if (FontSize is < 12 or > 18) throw new InvalidDataException("字体大小应为 12～18。");
         if (IntervalSeconds is < 10 or > 3600) throw new InvalidDataException("检测间隔应为 10～3600 秒。");
         if (TimeoutSeconds is < 1 or > 30) throw new InvalidDataException("网站超时应为 1～30 秒。");
         if (Websites is null || Websites.Length is < 1 or > 20)
@@ -64,12 +68,15 @@ public interface IWebsiteProbe
 }
 public sealed record DesktopActionResult(bool Success, string Message);
 public sealed record DesktopCycleResult(IReadOnlyList<WebsiteCheck> Checks, bool Online,
-    bool RecoveryAttempted, DesktopActionResult? Recovery);
+    bool RecoveryAttempted, DesktopActionResult? Recovery, int ConsecutiveOffline = 0,
+    OfflineRecoveryStep Step = OfflineRecoveryStep.None, bool MonitoringStopped = false);
 
-public sealed class DesktopMonitorCycle(IWebsiteProbe probe)
+public sealed class DesktopMonitorCycle(IWebsiteProbe probe, OfflineRecoveryTracker? tracker = null)
 {
-    public async Task<DesktopCycleResult> RunAsync(DesktopSettings settings, Func<bool> canRecover,
-        Func<Task<DesktopActionResult>> recover, Action? onRecovery, CancellationToken cancellationToken)
+    private readonly OfflineRecoveryTracker workflow = tracker ?? new();
+    public async Task<DesktopCycleResult> RunAsync(DesktopSettings settings, Func<bool> isMonitoring, Func<bool> canModify,
+        Func<OfflineRecoveryStep, Task<DesktopActionResult>> recover, Action<OfflineRecoveryStep>? onRecovery,
+        Action? stopMonitoring, CancellationToken cancellationToken)
     {
         settings = settings.Validated();
         using var concurrency = new SemaphoreSlim(4);
@@ -82,10 +89,16 @@ public sealed class DesktopMonitorCycle(IWebsiteProbe probe)
         var results = await Task.WhenAll(tasks);
         cancellationToken.ThrowIfCancellationRequested();
         bool online = results.Any(r => r.Reachable);
-        if (online || !settings.AutomaticRecovery || !canRecover()) return new(results, online, false, null);
-        onRecovery?.Invoke();
+        // Manual checks while paused, cancelled checks and obsolete settings never advance the workflow.
+        if (!isMonitoring()) return new(results, online, false, null);
+        var step = workflow.Observe(online);
+        bool stopped = step == OfflineRecoveryStep.StopMonitoringAndOpenWifi;
+        if (stopped) stopMonitoring?.Invoke();
+        if (online || step == OfflineRecoveryStep.None || !settings.AutomaticRecovery || !canModify())
+            return new(results, online, false, null, workflow.ConsecutiveOffline, step, stopped);
+        onRecovery?.Invoke(step);
         // A started device operation completes under its own bounded timeout.
-        var recovery = await recover();
-        return new(results, false, true, recovery);
+        var recovery = await recover(step);
+        return new(results, false, true, recovery, workflow.ConsecutiveOffline, step, stopped);
     }
 }

@@ -46,20 +46,23 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly ObservableCollection<WebsiteRow> websites = [];
     private readonly ObservableCollection<string> activity = [];
+    private readonly OfflineRecoveryTracker workflow = new();
     private Adapter? target;
     private MachineLease? lease;
     private Forms.NotifyIcon? tray;
     private System.Drawing.Icon? trayIcon;
+    private System.Drawing.Font? trayFont;
     private Forms.ToolStripMenuItem? trayMonitor;
     private CancellationTokenSource? cycleCancellation;
     private Task currentCycle = Task.CompletedTask;
     private Task currentMutation = Task.CompletedTask;
-    private bool initializing = true, busy, scanning, monitoring, exiting, resourcesDisposed, blocked, settingSwitch;
+    private bool initializing = true, busy, scanning, monitoring, exiting, resourcesDisposed, settingSwitch;
     private bool testingTray;
     private bool changingTheme, radioPolling;
     private long radioRevision;
     private DateTime nextRadioRead = DateTime.MinValue;
     private DateTime nextCheck = DateTime.Now;
+    private int appliedScale;
     private long settingsRevision;
     private string? lastProfile, loadWarning;
     private readonly TaskCompletionSource initialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -76,6 +79,7 @@ public partial class MainWindow : Window
         }
         if (integrationTest) settings = settings with { RunInBackground = true, Notifications = false, StartMonitoring = false, StartMinimized = false };
         ApplyTheme();
+        ApplyAppearance();
         WebsitesList.ItemsSource = websites; ActivityList.ItemsSource = activity;
         ReplaceWebsites();
         Loaded += WindowLoaded;
@@ -159,7 +163,7 @@ public partial class MainWindow : Window
     {
         if (initializing || preview || AdapterChoice.SelectedItem is not Adapter adapter) return;
         cycleCancellation?.Cancel(); settingsRevision++;
-        target = adapter; lastProfile = null; blocked = false;
+        target = adapter; lastProfile = null; workflow.Reset(); radioRevision++;
         AdapterDetail.Text = adapter.Description;
         settings = settings with { AdapterGuid = adapter.Identity.InterfaceGuid };
         SaveSettings(); AcquireLease(); nextCheck = DateTime.Now.AddSeconds(1);
@@ -188,12 +192,20 @@ public partial class MainWindow : Window
         SetStatus("正在检测互联网", $"正在检查 {websites.Count} 个网站…", null);
         try
         {
-            var cycle = new DesktopMonitorCycle(probe);
+            var cycle = new DesktopMonitorCycle(probe, workflow);
             var result = await cycle.RunAsync(settings,
-                () => monitoring && CanModify && !blocked && lease?.Acquired == true && currentTarget is not null &&
+                () => monitoring && revision == settingsRevision && !exiting,
+                () => CanModify && lease?.Acquired == true && currentTarget is not null &&
                     revision == settingsRevision && target?.Identity == currentTarget.Identity && !exiting,
-                () => Recover(currentTarget!),
-                () => { radioRevision++; SetStatus("正在恢复 Wi-Fi", "全部网站不可达，正在重启并打开 Wi-Fi。", false); Log("全部检测网站不可达，开始恢复 Wi-Fi。"); },
+                step => Recover(currentTarget!, step),
+                step =>
+                {
+                    radioRevision++;
+                    string action = step == OfflineRecoveryStep.RestartAdapter ? "重启网卡并打开 Wi-Fi" : "打开 Wi-Fi";
+                    SetStatus("正在恢复 Wi-Fi", $"连续第 {workflow.ConsecutiveOffline} 次断网，正在{action}。", false);
+                    Log($"连续第 {workflow.ConsecutiveOffline} 次断网：{action}。");
+                },
+                StopAfterOfflineLimit,
                 cycleCancellation.Token);
             if (revision != settingsRevision) return;
             foreach (var check in result.Checks)
@@ -203,17 +215,22 @@ public partial class MainWindow : Window
             {
                 SetStatus("互联网连接正常", "至少一个检测网站可访问，连接正常。", true);
             }
+            else if (result.MonitoringStopped)
+            {
+                string detail = result.Recovery?.Message ?? (!settings.AutomaticRecovery ? "自动恢复未启用，未修改 Wi-Fi。" : "无法打开 Wi-Fi，请检查管理员授权和目标网卡。");
+                SetStatus("自动监测已停止", "连续 3 次断网。" + detail + " 可手动重新开启监测。", false);
+                Log(detail); Notify("连续 3 次断网，已停止自动监测", detail);
+                if (result.RecoveryAttempted) await RefreshNetworks(false);
+            }
             else if (result.RecoveryAttempted)
             {
                 SetStatus(result.Recovery!.Success ? "Wi-Fi 已重新打开" : "恢复未完成", result.Recovery.Message, false);
                 Log(result.Recovery.Message);
-                if (!result.Recovery.Success) { blocked = true; Log("本次自动恢复已暂停，可在设置中保存后重试。"); }
-                Notify(result.Recovery.Success ? "Wi-Fi 已重启并打开" : "Wi-Fi 恢复未完成", result.Recovery.Message);
+                Notify(result.Recovery.Success ? "Wi-Fi 已打开" : "Wi-Fi 恢复未完成", result.Recovery.Message);
                 await RefreshNetworks(false);
             }
             else SetStatus("无法连接互联网", !monitoring ? "监测已暂停；本次仅检查。" :
                 !CanModify ? "所有网站连接失败；授予管理员权限后可自动恢复。" :
-                blocked ? "自动恢复已暂停，请检查网卡或在设置中重新启用。" :
                 !settings.AutomaticRecovery ? "所有网站连接失败，自动恢复未开启。" : "所有网站连接失败；暂时无法控制目标网卡。", false);
         }
         catch (OperationCanceledException) { if (!exiting) SetStatus("检测已取消", "稍后将按当前设置重新检测。", null); }
@@ -225,8 +242,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private Task<DesktopActionResult> Recover(Adapter adapter) =>
-        new WifiRecoverySequence(new DesktopWifiDevice(adapter.Identity, runner, () => lastProfile)).RunAsync();
+    private Task<DesktopActionResult> Recover(Adapter adapter, OfflineRecoveryStep step) =>
+        new WifiRecoverySequence(new DesktopWifiDevice(adapter.Identity, runner, () => lastProfile)).RunAsync(step);
+
+    private void StopAfterOfflineLimit()
+    {
+        monitoring = false;
+        Log("连续 3 次检测断网，已关闭自动监测；本轮仅尝试打开 Wi-Fi。");
+        UpdateButtons(); UpdateFooter();
+    }
 
     private async Task RefreshNetworks(bool scan)
     {
@@ -346,7 +370,7 @@ public partial class MainWindow : Window
         if (preview && !testingTray) return;
         monitoring = enabled;
         if (!monitoring) cycleCancellation?.Cancel();
-        else { blocked = false; nextCheck = DateTime.Now; }
+        else { workflow.Reset(); nextCheck = DateTime.Now; }
         Log(monitoring ? "已开始监测。" : "已暂停监测和自动恢复。");
         UpdateButtons(); UpdateFooter();
     }
@@ -365,7 +389,7 @@ public partial class MainWindow : Window
             if (!preview) store.Save(updated);
             settings = updated; websites.Add(new(website));
             WebsiteCount.Text = $"{websites.Count} 个检测网站"; WebsiteInput.Clear();
-            settingsRevision++; cycleCancellation?.Cancel(); nextCheck = DateTime.Now.AddSeconds(1);
+            settingsRevision++; workflow.Reset(); cycleCancellation?.Cancel(); nextCheck = DateTime.Now.AddSeconds(1);
             Log("已添加检测网站。");
         }
         catch (Exception ex) { ShowError(ex); }
@@ -381,7 +405,7 @@ public partial class MainWindow : Window
         {
             var updated = (settings with { Websites = settings.Websites.Where(w => w != row.Website).ToArray() }).Validated();
             if (!preview) store.Save(updated);
-            settings = updated; websites.Remove(row); settingsRevision++; cycleCancellation?.Cancel();
+            settings = updated; websites.Remove(row); settingsRevision++; workflow.Reset(); cycleCancellation?.Cancel();
             WebsiteCount.Text = $"{websites.Count} 个检测网站";
             Log("已删除检测网站。");
         }
@@ -446,9 +470,12 @@ public partial class MainWindow : Window
                     await new AutoStartManager(runner).SetAsync(settings.AutoStart, Environment.ProcessPath!);
                 throw;
             }
-            settings = updated; ApplyTheme(); blocked = false; settingsRevision++; cycleCancellation?.Cancel();
-            nextCheck = DateTime.Now.AddSeconds(1); Log("设置已保存。"); UpdateButtons();
-            if (settings.AutomaticRecovery && !CanModify && !readOnly) await Authorize();
+            bool networkChanged = updated.IntervalSeconds != settings.IntervalSeconds || updated.TimeoutSeconds != settings.TimeoutSeconds ||
+                updated.AutomaticRecovery != settings.AutomaticRecovery;
+            settings = updated; ApplyTheme(); ApplyAppearance();
+            if (networkChanged) { workflow.Reset(); settingsRevision++; cycleCancellation?.Cancel(); nextCheck = DateTime.Now.AddSeconds(1); }
+            Log("设置已保存。"); UpdateButtons();
+            if (networkChanged && settings.AutomaticRecovery && !CanModify && !readOnly) await Authorize();
         }
         catch (Exception ex) { ShowError(ex); }
     }
@@ -462,6 +489,23 @@ public partial class MainWindow : Window
         changingTheme = false;
         foreach (var row in websites) row.RefreshTheme();
     }
+    private void ApplyAppearance()
+    {
+        AppearanceManager.Apply(settings);
+        if (appliedScale != settings.UiScalePercent)
+            AppearanceManager.SizeWindow(this, 1200, 840, settings.UiScalePercent);
+        appliedScale = settings.UiScalePercent;
+        System.Windows.Shell.WindowChrome.GetWindowChrome(this).CaptionHeight = 76 * settings.UiScalePercent / 100d;
+        double fontScale = settings.FontSize / 13d;
+        MainBody.MinWidth = 990;
+        MainBody.MinHeight = 620 * Math.Max(1, fontScale);
+        ThemeChoice.Width = 122 * Math.Max(1, fontScale);
+        if (tray?.ContextMenuStrip is { } menu)
+        {
+            var previous = trayFont; trayFont = new("SimSun", settings.FontSize * .75f);
+            menu.Font = trayFont; previous?.Dispose();
+        }
+    }
     private void ThemeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (changingTheme || ThemeChoice.SelectedValue is not string theme || theme == settings.Theme) return;
@@ -474,6 +518,8 @@ public partial class MainWindow : Window
         catch (Exception ex) { ApplyTheme(); ShowError(ex); }
     }
     internal void PreviewTheme(string theme) { settings = (settings with { Theme = theme }).Validated(); ApplyTheme(); UpdateLayout(); }
+    internal void PreviewAppearance(int scale, int font)
+    { settings = (settings with { UiScalePercent = scale, FontSize = font }).Validated(); ApplyAppearance(); UpdateLayout(); }
 
     private async void AuthorizeClick(object sender, RoutedEventArgs e)
     {
@@ -510,7 +556,7 @@ public partial class MainWindow : Window
     private void UpdateFooter()
     {
         string state = !monitoring ? "监测已暂停" : busy ? "正在检测 / 恢复" : $"下次检测 {Math.Max(0, (int)(nextCheck - DateTime.Now).TotalSeconds)} 秒后";
-        Footer.Text = state + "  ·  " + (settings.AutomaticRecovery && !blocked ? "自动恢复开启" : "自动恢复关闭或暂停") +
+        Footer.Text = state + $"  ·  连续断网 {workflow.ConsecutiveOffline}/3 次  ·  " + (settings.AutomaticRecovery ? "自动恢复开启" : "自动恢复关闭") +
             "  ·  " + (CanModify ? "管理员已授权" : "只读检测") + (IsVisible ? "" : "  ·  托盘运行中");
     }
     private void Log(string message)
@@ -529,7 +575,8 @@ public partial class MainWindow : Window
     {
         trayIcon = CreateIcon();
         tray = new Forms.NotifyIcon { Icon = trayIcon, Text = "WiFiGuard · 无线守护", Visible = true };
-        var menu = new Forms.ContextMenuStrip();
+        trayFont = new("SimSun", settings.FontSize * .75f);
+        var menu = new Forms.ContextMenuStrip { Font = trayFont };
         menu.Items.Add("打开主窗口", null, (_, _) => Dispatcher.Invoke(ShowFromTray));
         trayMonitor = new Forms.ToolStripMenuItem("暂停监测", null, (_, _) => Dispatcher.Invoke(ToggleMonitoring));
         menu.Items.Add(trayMonitor);
@@ -583,7 +630,7 @@ public partial class MainWindow : Window
         if (resourcesDisposed) return;
         resourcesDisposed = true; timer.Stop(); lifetime.Cancel();
         if (tray is not null) { tray.Visible = false; tray.ContextMenuStrip?.Dispose(); tray.Dispose(); }
-        trayIcon?.Dispose(); lease?.Dispose(); probe.Dispose();
+        trayIcon?.Dispose(); trayFont?.Dispose(); lease?.Dispose(); probe.Dispose();
     }
     private void CloseClick(object sender, RoutedEventArgs e) => Close();
     private void MinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -596,24 +643,28 @@ public partial class MainWindow : Window
 
     internal Window CreateHelpWindow()
     {
-        var help = new Window { Owner = this, Title = "如何使用 · WiFiGuard", Width = 650, Height = 690, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var help = new Window { Owner = this, Title = "如何使用 · WiFiGuard", WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        AppearanceManager.SizeWindow(help, 650, 720, settings.UiScalePercent);
         var body = new StackPanel { Margin = new Thickness(28) };
         void Add(string title, string text)
         {
-            body.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
-            body.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("MutedBrush"), Margin = new Thickness(0, 0, 0, 22), LineHeight = 23 });
+            var heading = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) };
+            heading.SetResourceReference(TextBlock.FontSizeProperty, "Font17"); body.Children.Add(heading);
+            body.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("MutedBrush"), Margin = new Thickness(0, 0, 0, 22) });
         }
         Add("开始使用", "打开软件后允许管理员授权，选择左侧无线网卡。默认每 60 秒检查一次，点击“立即检测”可马上检查；关闭“自动监测”开关会同时暂停自动恢复。");
         Add("管理 Wi-Fi", "左侧开关控制无线功能。点击“扫描”刷新附近网络；已保存的网络可直接连接，新网络点击“系统连接”后在 Windows 中输入密码。若提示位置权限，按提示打开 Windows 位置设置后重新扫描。");
         Add("自定义检测网站", "在输入框填写域名或完整网址，点击“添加网站”，设置立即保存在本机。至少保留一个网站。任一网站能访问即算联网，所有网站都失败时才恢复 Wi-Fi。");
-        Add("断网后会做什么", "开启自动恢复时，软件会启用网卡、重启网卡，并将 Wi-Fi 无线开关打开，再尝试连接刚才的已保存网络。硬件开关和飞行模式可能需要手动处理。Wi-Fi 已打开不等于互联网已经恢复，下一轮会重新检测。要主动关闭 Wi-Fi，请先暂停监测或关闭自动恢复。");
+        Add("断网后会做什么", "第一次断网只打开 Wi-Fi，不重启网卡；连续第二次断网重启网卡并打开 Wi-Fi；连续第三次断网则关闭自动监测，再尝试打开 Wi-Fi，不再重启。任意一个检测网站可达后清零次数，手动重新开启监测也从第一次开始。每轮结束后等待设定间隔。未授权或关闭自动恢复时不修改网络，连续三次仍停止监测。硬件开关或飞行模式需要手动检查。");
         Add("Ping 测试", "输入网站或 IP，点击“测试”，查看 4 次请求的延迟和丢包。目标可能禁止 ICMP，所以 Ping 失败不等于网站不可访问，也不影响自动恢复判断。");
         Add("托盘与退出", "默认关闭主窗口后继续在后台运行。双击 Windows 托盘图标恢复窗口，右键可暂停、检测、打开设置和帮助，或选择“退出软件”。设置中可关闭后台运行。");
         Add("开机自启动与设置", "设置中可调整检测间隔、超时、自动恢复、登录自启动、启动时监测、托盘行为和通知。自启动在当前用户登录后运行，需要管理员授权。移动软件目录后请重新设置自启动。");
         Add("检测范围", "网站检测使用本机当前网络及系统代理。有线或 VPN 能上网时也会判为联网；路由器或宽带断网也会触发恢复，但重启 Wi-Fi 不能修复上游故障。程序不会修改密码或驱动。");
-        Add("外观与窗口", "顶部模式下拉框可切换护眼、浅色或深色模式，选择会自动保存。拖动顶部标题栏空白处移动窗口，双击标题栏最大化或还原。");
-        Add("关于", "WiFiGuard 0.3.1\n设置文件：" + store.FilePath);
-        help.Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Add("外观与窗口", "顶部可切换护眼、浅色或深色模式。设置中的“界面与字体”可以调整整体缩放（85%～125%）和宋体字号（12～18），保存后立即生效并在重开时保留。空间不足时可滚动查看，滚动条随主题配色。拖动顶部标题栏空白处移动窗口，双击最大化或还原。");
+        Add("关于", "WiFiGuard 0.4.0\n设置文件：" + store.FilePath);
+        var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        scroll.SetResourceReference(FrameworkElement.LayoutTransformProperty, "UiScaleTransform");
+        help.Content = scroll;
         return help;
     }
 
@@ -662,6 +713,12 @@ public partial class MainWindow : Window
             var center = label.TranslatePoint(new Point(label.ActualWidth / 2, label.ActualHeight / 2), ThemeChoice);
             if (Math.Abs(center.X - ThemeChoice.ActualWidth / 2) > 1.5 || Math.Abs(center.Y - ThemeChoice.ActualHeight / 2) > 1.5)
                 throw new InvalidOperationException("主题文字没有水平和垂直居中。");
+            foreach (var combo in new[] { ThemeChoice, AdapterChoice })
+            {
+                var toggle = Descendants(combo).OfType<System.Windows.Controls.Primitives.ToggleButton>().First();
+                if (toggle.Template.FindName("Chevron", toggle) is not System.Windows.Shapes.Path)
+                    throw new InvalidOperationException("下拉箭头未使用统一的矢量样式。");
+            }
         }
         PreviewTheme("EyeCare");
         if (NativeHit(new Point(450, 35)) != 2) throw new InvalidOperationException("标题栏空白处没有启用 Windows 拖动命中区。");
@@ -689,8 +746,38 @@ public partial class MainWindow : Window
         trayMonitor!.PerformClick();
         if (monitoring == before || MonitorSwitch.IsChecked != monitoring) throw new InvalidOperationException("托盘菜单未同步监测开关。");
         trayMonitor.PerformClick();
+        workflow.Observe(false); workflow.Observe(false); workflow.Observe(false); StopAfterOfflineLimit();
+        if (monitoring || MonitorSwitch.IsChecked != false || trayMonitor.Text != "开始监测")
+            throw new InvalidOperationException("三次断网后监测开关和托盘未停止。");
+        SetMonitoring(true);
+        if (workflow.ConsecutiveOffline != 0) throw new InvalidOperationException("重新开启监测未清零次数。");
+        foreach (var (scale, font) in new[] { (85, 12), (115, 16), (125, 18) })
+        {
+            PreviewAppearance(scale, font);
+            if (Math.Abs(FontSize - font) > .01 || FontFamily.Source != "SimSun") throw new InvalidOperationException("宋体字号未应用。");
+            if (Math.Abs(((ScaleTransform)((FrameworkElement)Content).LayoutTransform).ScaleX - scale / 100d) > .01)
+                throw new InvalidOperationException("界面缩放未应用。");
+            if (NativeHit(new Point(450 * scale / 100d, 35 * scale / 100d)) != 2)
+                throw new InvalidOperationException("缩放后标题栏无法拖动。");
+            BodyScroll.ScrollToBottom(); BodyScroll.ScrollToRightEnd(); UpdateLayout();
+            CheckScrollbars(BodyScroll);
+        }
+        PreviewAppearance(100, 13); BodyScroll.ScrollToHome(); BodyScroll.ScrollToLeftEnd();
         testingTray = false;
         FillPreview();
+    }
+
+    internal static void CheckScrollbars(DependencyObject root)
+    {
+        foreach (var bar in Descendants(root).OfType<System.Windows.Controls.Primitives.ScrollBar>())
+        {
+            bar.ApplyTemplate();
+            if (bar.Template.FindName("PART_Track", bar) is not System.Windows.Controls.Primitives.Track track || track.Thumb is null)
+                throw new InvalidOperationException("滚动条缺少可拖动的滑块。");
+            var expected = ((SolidColorBrush)ThemeManager.Brush("ScrollThumbBrush")).Color;
+            if (((SolidColorBrush)track.Thumb.Background).Color != expected)
+                throw new InvalidOperationException("滚动条未适配主题颜色。");
+        }
     }
 
     internal static IEnumerable<DependencyObject> Descendants(DependencyObject parent)

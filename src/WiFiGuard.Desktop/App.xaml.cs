@@ -63,16 +63,30 @@ public partial class App : System.Windows.Application
                     Render(window, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "desktop-" + theme.ToLowerInvariant() + ".png"));
                 }
                 window.PreviewTheme("EyeCare");
+                window.PreviewAppearance(125, 18);
+                Render(window, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "desktop-large.png"));
+                var largeSettings = new SettingsWindow(new() { UiScalePercent = 125, FontSize = 18 }) { Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
+                largeSettings.Show(); largeSettings.UpdateLayout();
+                if (smoke) largeSettings.CheckScrolling();
+                Render(largeSettings, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "settings-large.png"));
+                largeSettings.Close();
+                window.PreviewAppearance(100, 13);
                 var settings = new SettingsWindow(new WiFiGuard.Core.DesktopSettings()) { Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
                 settings.Show(); settings.UpdateLayout();
-                if (smoke) settings.CheckThemeCaption();
+                foreach (var theme in WiFiGuard.Core.DesktopThemes.Choices)
+                {
+                    window.PreviewTheme(theme.Key);
+                    if (smoke) { settings.CheckThemeCaption(); settings.CheckScrolling(); }
+                    Render(settings, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "settings-" + theme.Key.ToLowerInvariant() + ".png"));
+                }
+                window.PreviewTheme("EyeCare");
                 Render(settings, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "settings-preview.png"));
                 settings.Close();
                 if (smoke)
                 {
                     var edit = new SettingsWindow(new()) { Left = -10000, Top = -10000, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false };
                     edit.Loaded += (_, _) => edit.Dispatcher.BeginInvoke(edit.SmokeSave);
-                    if (edit.ShowDialog() != true || edit.Result?.IntervalSeconds != 120 || edit.Result.TimeoutSeconds != 7 || edit.Result.RunInBackground || edit.Result.Theme != "Dark")
+                    if (edit.ShowDialog() != true || edit.Result?.IntervalSeconds != 120 || edit.Result.TimeoutSeconds != 7 || edit.Result.RunInBackground || edit.Result.Theme != "Dark" || edit.Result.UiScalePercent != 115 || edit.Result.FontSize != 16)
                         throw new InvalidOperationException("设置对话框没有保存用户输入。");
                 }
                 var help = window.CreateHelpWindow();
@@ -126,7 +140,8 @@ public partial class App : System.Windows.Application
         window.Arrange(new Rect(0, 0, window.Width, window.Height));
         window.UpdateLayout();
         var root = (FrameworkElement)window.Content;
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        var bounds = root.TransformToAncestor(window).TransformBounds(new Rect(root.RenderSize));
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Right), (int)Math.Ceiling(bounds.Bottom), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(window);
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);

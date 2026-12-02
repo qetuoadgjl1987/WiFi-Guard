@@ -65,7 +65,7 @@ public class DesktopTests
             {
                 AdapterGuid = Guid.NewGuid(), Websites = ["https://example.com/check"], IntervalSeconds = 120, TimeoutSeconds = 7,
                 AutomaticRecovery = false, AutoStart = true, StartMonitoring = false, RunInBackground = false,
-                MinimizeToTray = true, StartMinimized = true, Notifications = false, Theme = "Dark"
+                MinimizeToTray = true, StartMinimized = true, Notifications = false, Theme = "Dark", UiScalePercent = 115, FontSize = 16
             };
             store.Save(settings);
             Assert.Equal(JsonSerializer.Serialize(settings, DesktopSettings.Json), JsonSerializer.Serialize(store.Load(), DesktopSettings.Json));
@@ -104,7 +104,7 @@ public class DesktopTests
     [Fact] public async Task OneReachableWebsitePreventsRecoveryEvenWhenOthersFail()
     {
         var cycle = new DesktopMonitorCycle(new Probe((site, _) => Task.FromResult(site.Contains("two"))));
-        var result = await cycle.RunAsync(ThreeSites, () => true, () => throw new InvalidOperationException(), null, default);
+        var result = await cycle.RunAsync(ThreeSites, () => true, () => true, _ => throw new InvalidOperationException(), null, null, default);
         Assert.True(result.Online); Assert.False(result.RecoveryAttempted); Assert.Equal(3, result.Checks.Count);
     }
 
@@ -112,9 +112,9 @@ public class DesktopTests
     {
         var order = new List<string>();
         var cycle = new DesktopMonitorCycle(new Probe((_, _) => Task.FromResult(false)));
-        var result = await cycle.RunAsync(ThreeSites, () => true,
-            () => { order.Add("recover"); return Task.FromResult(new DesktopActionResult(true, "opened")); },
-            () => order.Add("notify"), default);
+        var result = await cycle.RunAsync(ThreeSites, () => true, () => true,
+            step => { Assert.Equal(OfflineRecoveryStep.OpenWifi, step); order.Add("recover"); return Task.FromResult(new DesktopActionResult(true, "opened")); },
+            _ => order.Add("notify"), null, default);
         Assert.False(result.Online); Assert.True(result.RecoveryAttempted); Assert.True(result.Recovery!.Success);
         Assert.Equal(new[] { "notify", "recover" }, order);
     }
@@ -123,8 +123,8 @@ public class DesktopTests
     public async Task PausedUnprivilegedOrDisabledAutomaticModeNeverRecovers(bool auto, bool permission)
     {
         var cycle = new DesktopMonitorCycle(new Probe((_, _) => Task.FromResult(false)));
-        var result = await cycle.RunAsync(ThreeSites with { AutomaticRecovery = auto }, () => permission,
-            () => throw new InvalidOperationException(), null, default);
+        var result = await cycle.RunAsync(ThreeSites with { AutomaticRecovery = auto }, () => true, () => permission,
+            _ => throw new InvalidOperationException(), null, null, default);
         Assert.False(result.RecoveryAttempted);
     }
 
@@ -132,15 +132,15 @@ public class DesktopTests
     {
         using var cancellation = new CancellationTokenSource();
         var cycle = new DesktopMonitorCycle(new Probe((_, _) => { cancellation.Cancel(); return Task.FromResult(false); }));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cycle.RunAsync(ThreeSites, () => true,
-            () => throw new InvalidOperationException(), null, cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cycle.RunAsync(ThreeSites, () => true, () => true,
+            _ => throw new InvalidOperationException(), null, null, cancellation.Token));
     }
 
     [Fact] public async Task EmptyListRejectedBeforeAnyProbeOrRecovery()
     {
         var cycle = new DesktopMonitorCycle(new Probe((_, _) => throw new InvalidOperationException()));
-        await Assert.ThrowsAsync<InvalidDataException>(() => cycle.RunAsync(new() { Websites = [] }, () => true,
-            () => throw new InvalidOperationException(), null, default));
+        await Assert.ThrowsAsync<InvalidDataException>(() => cycle.RunAsync(new() { Websites = [] }, () => true, () => true,
+            _ => throw new InvalidOperationException(), null, null, default));
     }
 
     [Fact] public async Task ProbeConcurrencyIsBoundedAndAllCustomSitesAreChecked()
@@ -154,8 +154,8 @@ public class DesktopTests
             await Task.Delay(25, ct); Interlocked.Decrement(ref concurrent); return true;
         });
         var settings = new DesktopSettings { Websites = Enumerable.Range(0, 12).Select(i => $"https://site{i}.example/").ToArray() };
-        var result = await new DesktopMonitorCycle(probe).RunAsync(settings, () => true,
-            () => throw new InvalidOperationException(), null, default);
+        var result = await new DesktopMonitorCycle(probe).RunAsync(settings, () => true, () => true,
+            _ => throw new InvalidOperationException(), null, null, default);
         Assert.Equal(12, calls); Assert.InRange(peak, 2, 4); Assert.Equal(12, result.Checks.Count);
     }
 

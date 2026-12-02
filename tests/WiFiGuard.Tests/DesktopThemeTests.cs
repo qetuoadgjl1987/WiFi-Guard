@@ -14,7 +14,7 @@ public class DesktopThemeTests
     public void ThemesCoverAllSurfacesWithReadableText(string theme)
     {
         var colors = DesktopThemes.Colors(theme);
-        Assert.Equal(20, colors.Count);
+        Assert.Equal(23, colors.Count);
         Assert.All(DesktopThemes.Colors("EyeCare").Keys, key => Assert.True(colors.ContainsKey(key)));
         Assert.All(colors.Values, color => Assert.Matches("^#[0-9A-F]{6}$", color));
         foreach (string surface in new[] { "CanvasBrush", "PanelBrush", "InsetBrush", "ButtonBrush", "NetworkBrush" })
@@ -24,6 +24,7 @@ public class DesktopThemeTests
         }
         Assert.True(Contrast(colors["AccentTextBrush"], colors["AccentBrush"]) >= 4.5);
         Assert.True(Contrast(colors["PermissionTextBrush"], colors["PermissionBackgroundBrush"]) >= 4.5);
+        Assert.True(Contrast(colors["ScrollThumbBrush"], colors["ScrollTrackBrush"]) >= 3);
         Assert.Equal(theme, new DesktopSettings { Theme = theme }.Validated().Theme);
     }
 
